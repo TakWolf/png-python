@@ -193,6 +193,9 @@ def _unpack_samples(row: bytes, depth: int, count: int, *, compact: bool = False
 
 def _pack_samples(samples: PngRow, depth: int) -> bytes:
     if depth == 8:
+        if isinstance(samples, array) and samples.itemsize != 1:
+            # bytes(array) copies native storage; PNG needs one byte per sample.
+            return bytes(iter(samples))
         return bytes(samples)
     if depth == 16:
         if isinstance(samples, array) and samples.typecode == 'H' and samples.itemsize == 2:

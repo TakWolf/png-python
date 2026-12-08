@@ -67,6 +67,9 @@ PNG's big-endian encoding. Saving never swaps the source array in place.
 `deepcopy()` makes independent rows, while constructors retain supplied rows.
 RGBA conversion and rendered snapshots continue to return independent list rows.
 The exported `PngRow` and `PngBitmap` aliases describe the supported containers.
+Integer array rows are encoded by sample value, even when their element width
+differs from the PNG bit depth. Changing `header.bit_depth` does not rescale
+samples; their values must already fit the target depth.
 
 ### Read and modify pixels
 
