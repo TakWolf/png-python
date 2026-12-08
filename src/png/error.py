@@ -1,3 +1,8 @@
+from __future__ import annotations
+
+from typing import Self
+
+
 class PngError(Exception):
     pass
 
@@ -27,6 +32,9 @@ class PngLimitError(PngParseError):
         self.actual = actual
         super().__init__(f'{limit} exceeded: maximum {maximum}, observed {actual}')
 
+    def __reduce__(self) -> tuple[type[Self], tuple[str, int, int], dict[str, object]]:
+        return type(self), (self.limit, self.maximum, self.actual), {**self.__dict__, 'args': self.args}
+
 
 class PngCrcError(PngParseError):
     chunk_type: bytes
@@ -38,3 +46,6 @@ class PngCrcError(PngParseError):
         self.expected = expected
         self.actual = actual
         super().__init__(f'CRC mismatch for {chunk_type!r}: stored {expected:08x}, calculated {actual:08x}')
+
+    def __reduce__(self) -> tuple[type[Self], tuple[bytes, int, int], dict[str, object]]:
+        return type(self), (self.chunk_type, self.expected, self.actual), {**self.__dict__, 'args': self.args}
