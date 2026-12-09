@@ -50,7 +50,7 @@ def _pass_rows(bitmap, width: int, channels: int, interlace: int):
 def _packed(samples: list[int], depth: int, padding: str) -> bytes:
     bits = ''.join(f'{sample:0{depth}b}' for sample in samples)
     bits += padding * (-len(bits) % 8)
-    return int(bits, 2).to_bytes(len(bits) // 8, 'big')
+    return int(bits, 2).to_bytes(len(bits) // 8)
 
 
 def _chunk(kind: bytes, data: bytes) -> bytes:

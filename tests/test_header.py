@@ -21,9 +21,9 @@ def test_pngsuite_header(png_suite_dir: Path, interlace: str, color_type: PngCol
     name = f'bas{interlace}{color_type.value}{letter}{bit_depth:02}.png'
     data = png_suite_dir.joinpath(name).read_bytes()
     assert data[:8] == b'\x89PNG\r\n\x1a\n'
-    assert int.from_bytes(data[8:12], 'big') == 13
+    assert int.from_bytes(data[8:12]) == 13
     chunk = PngChunk(data[12:16], data[16:29])
-    assert chunk.crc == int.from_bytes(data[29:33], 'big')
+    assert chunk.crc == int.from_bytes(data[29:33])
 
     header = PngHeader.from_chunk(chunk)
     assert header.dimensions == (32, 32)
