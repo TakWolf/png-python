@@ -100,8 +100,8 @@ def test_icc_cicp_context(device, category, matrix, valid):
             validate_misc_context(header, b'cicp', data)
 
 
-def test_icc_optional_tag_type_and_private_type_dispatch(assets_dir):
-    profile = assets_dir.joinpath('icc', 'sRGB_v4_ICC_preference.icc').read_bytes()
+def test_icc_optional_tag_type_and_private_type_dispatch(v4_profile):
+    profile = v4_profile
     tags = _tags(profile)
     tags[b'meas'] = _payload(b'sig ', b'TEST')
     with pytest.raises(PngValidationError, match='invalid tag type'):
@@ -113,8 +113,8 @@ def test_icc_optional_tag_type_and_private_type_dispatch(assets_dir):
 
 
 @pytest.mark.parametrize(('category', 'missing'), [(b'prtr', b'clrt'), (b'link', b'clrt'), (b'link', b'clot')])
-def test_nclr_conditional_colorant_tables(assets_dir, category, missing):
-    profile = assets_dir.joinpath('icc', 'sRGB_v4_ICC_preference.icc').read_bytes()
+def test_nclr_conditional_colorant_tables(v4_profile, category, missing):
+    profile = v4_profile
     tags = _tags(profile)
     tags.update({name: _lut16() for name in (b'A2B0', b'A2B1', b'A2B2', b'B2A0', b'B2A1', b'B2A2')})
     tags[b'gamt'] = _lut16(3, 1)
@@ -134,8 +134,8 @@ def test_nclr_conditional_colorant_tables(assets_dir, category, missing):
 
 
 @pytest.mark.parametrize('state', [b'scoe', b'sape', b'fpce', b'rhoc', b'rpoc'])
-def test_colorimetric_image_state_requires_viewing_conditions(assets_dir, state):
-    profile = assets_dir.joinpath('icc', 'sRGB_v4_ICC_preference.icc').read_bytes()
+def test_colorimetric_image_state_requires_viewing_conditions(v4_profile, state):
+    profile = v4_profile
     tags = _tags(profile)
     tags.pop(b'chad', None)
     tags[b'ciis'] = _payload(b'sig ', state)
@@ -149,8 +149,8 @@ def test_colorimetric_image_state_requires_viewing_conditions(assets_dir, state)
     PngIccProfile('Image state', _rebuild(profile, tags)).validate_profile_tags()
 
 
-def test_reserved_colorimetric_image_state_is_rejected(assets_dir):
-    profile = assets_dir.joinpath('icc', 'sRGB_v4_ICC_preference.icc').read_bytes()
+def test_reserved_colorimetric_image_state_is_rejected(v4_profile):
+    profile = v4_profile
     tags = _tags(profile)
     tags[b'ciis'] = _payload(b'sig ', b'none')
     with pytest.raises(PngValidationError, match='reserved'):
@@ -171,8 +171,8 @@ def test_display_white_and_abstract_space_requirements(icc_profile_bytes):
         validate_header_fields(bytes(header))
 
 
-def test_v4_display_media_white_is_the_pcs_illuminant(assets_dir):
-    profile = assets_dir.joinpath('icc', 'sRGB_v4_ICC_preference.icc').read_bytes()
+def test_v4_display_media_white_is_the_pcs_illuminant(v4_profile):
+    profile = v4_profile
     tags = _tags(profile)
     tags[b'wtpt'] = _payload(b'XYZ ', pack('>3i', 60000, 65536, 70000))
     with pytest.raises(PngValidationError, match='media white'):
@@ -180,8 +180,8 @@ def test_v4_display_media_white_is_the_pcs_illuminant(assets_dir):
 
 
 @pytest.mark.parametrize('state', [b'scoe', b'sape', b'fpce'])
-def test_declared_non_d50_adopted_white_requires_chromatic_adaptation(assets_dir, state):
-    profile = assets_dir.joinpath('icc', 'sRGB_v4_ICC_preference.icc').read_bytes()
+def test_declared_non_d50_adopted_white_requires_chromatic_adaptation(v4_profile, state):
+    profile = v4_profile
     tags = _tags(profile)
     tags.pop(b'chad', None)
     tags[b'ciis'] = _payload(b'sig ', state)
@@ -203,8 +203,8 @@ def test_declared_non_d50_adopted_white_requires_chromatic_adaptation(assets_dir
         (b'short\0', False),
     ],
 )
-def test_characterization_target_identifier_format(assets_dir, text, valid):
-    profile = assets_dir.joinpath('icc', 'sRGB_v4_ICC_preference.icc').read_bytes()
+def test_characterization_target_identifier_format(v4_profile, text, valid):
+    profile = v4_profile
     tags = _tags(profile)
     tags[b'targ'] = _payload(b'text', text)
     metadata = PngIccProfile('Characterization', _rebuild(profile, tags))

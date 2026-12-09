@@ -9,15 +9,15 @@ from png import PngIccProfile, PngUnsupportedError, PngValidationError
 from png._icc_misc import validate_misc_context
 
 
-def _profile(assets_dir, changes):
-    data = bytearray(assets_dir.joinpath('icc', 'sRGB_v4_ICC_preference.icc').read_bytes())
+def _profile(v4_profile, changes):
+    data = bytearray(v4_profile)
     data[84:100] = bytes(16)
     for offset, value in changes:
         data[offset : offset + 4] = value
     return bytes(data)
 
 
-def test_registered_header_signatures_and_advisory_creator(assets_dir):
+def test_registered_header_signatures_and_advisory_creator(v4_profile):
     for changes in [
         [(4, b'lcms')],
         [(4, b'ECMS')],
@@ -26,18 +26,18 @@ def test_registered_header_signatures_and_advisory_creator(assets_dir):
         [(52, b'ADA2')],
         [(80, b'priv')],
     ]:
-        PngIccProfile('Registry', _profile(assets_dir, changes)).validate_profile_tags()
+        PngIccProfile('Registry', _profile(v4_profile, changes)).validate_profile_tags()
     for platform in (bytes(4), b'APPL', b'MSFT', b'SGI ', b'SUNW'):
-        PngIccProfile('Platform', _profile(assets_dir, [(40, platform)])).validate_profile_tags()
+        PngIccProfile('Platform', _profile(v4_profile, [(40, platform)])).validate_profile_tags()
     with pytest.raises(PngValidationError, match='platform'):
-        PngIccProfile('Platform', _profile(assets_dir, [(40, b'TGNT')])).validate_profile_tags()
+        PngIccProfile('Platform', _profile(v4_profile, [(40, b'TGNT')])).validate_profile_tags()
 
 
 @pytest.mark.parametrize(
     'changes', [[(4, b'????')], [(48, b'????')], [(52, b'????')], [(48, b'APPL'), (52, b'ADA2')], [(52, b'6C9C')]]
 )
-def test_unknown_or_ambiguous_registration_is_unsupported_not_invalid(assets_dir, changes):
-    metadata = PngIccProfile('Unconfirmed', _profile(assets_dir, changes))
+def test_unknown_or_ambiguous_registration_is_unsupported_not_invalid(v4_profile, changes):
+    metadata = PngIccProfile('Unconfirmed', _profile(v4_profile, changes))
     metadata.validate_profile_structure()
     with pytest.raises(PngUnsupportedError, match='2026-11-16 registry snapshot'):
         metadata.validate_profile_tags()

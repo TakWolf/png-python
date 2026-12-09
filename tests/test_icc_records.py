@@ -102,16 +102,16 @@ def test_colorant_table_context_uses_the_correct_side(
 
 
 @pytest.mark.parametrize('tag', [b'clrt', b'clot'])
-def test_v4_colorant_tags_require_registered_type(assets_dir: Path, tag: bytes) -> None:
-    profile = assets_dir.joinpath('icc', 'sRGB_v4_ICC_preference.icc').read_bytes()
+def test_v4_colorant_tags_require_registered_type(v4_profile: bytes, tag: bytes) -> None:
+    profile = v4_profile
     profile = _with_record(profile, tag, _named())
     with pytest.raises(PngValidationError, match='invalid tag type'):
         PngIccProfile('Colorant type vector', profile).validate_profile_tags()
 
 
 @pytest.mark.parametrize('tag', [b'clrt', b'clot'])
-def test_v4_colorant_context_is_checked_within_full_profile(assets_dir: Path, tag: bytes) -> None:
-    profile = assets_dir.joinpath('icc', 'sRGB_v4_ICC_preference.icc').read_bytes()
+def test_v4_colorant_context_is_checked_within_full_profile(v4_profile: bytes, tag: bytes) -> None:
+    profile = v4_profile
     profile = _with_record(profile, tag, _colorants((b'Black',)))
     with pytest.raises(PngValidationError, match='ICC'):
         PngIccProfile('Colorant context vector', profile).validate_profile_tags()
@@ -470,8 +470,10 @@ def _with_record(profile: bytes, tag: bytes, payload: bytes) -> bytes:
 
 @pytest.mark.parametrize('version', [2, 4])
 @pytest.mark.parametrize('tag', [b'ncl2', b'pseq', b'psid', b'clrt'])
-def test_profile_record_tags_pass_complete_profile_checks(assets_dir: Path, version: int, tag: bytes) -> None:
-    profile = assets_dir.joinpath('icc', 'sRGB2014.icc' if version == 2 else 'sRGB_v4_ICC_preference.icc').read_bytes()
+def test_profile_record_tags_pass_complete_profile_checks(
+    icc_profile_bytes: bytes, v4_profile: bytes, version: int, tag: bytes
+) -> None:
+    profile = icc_profile_bytes if version == 2 else v4_profile
     text = _description(b'Model') if version == 2 else _localized('Model')
     payload = _named() if tag == b'ncl2' else _sequence([(text, text)])
     if tag == b'psid':
@@ -481,8 +483,8 @@ def test_profile_record_tags_pass_complete_profile_checks(assets_dir: Path, vers
     PngIccProfile('Record layout vector', _with_record(profile, tag, payload)).validate_profile_tags()
 
 
-def test_v4_profile_identifier_tag_requires_its_registered_type(assets_dir: Path) -> None:
-    profile = assets_dir.joinpath('icc', 'sRGB_v4_ICC_preference.icc').read_bytes()
+def test_v4_profile_identifier_tag_requires_its_registered_type(v4_profile: bytes) -> None:
+    profile = v4_profile
     profile = _with_record(profile, b'psid', _localized('Wrong tag type'))
     with pytest.raises(PngValidationError, match='invalid tag type'):
         PngIccProfile('Identifier type vector', profile).validate_profile_tags()

@@ -313,12 +313,12 @@ def test_legacy_lut_matrix_identity_depends_on_pcs_input() -> None:
 
 @pytest.mark.parametrize('representation', ['image', 'document'])
 def test_official_lut_corruption_is_preserved_but_not_written(
-    assets_dir: Path,
+    v4_profile: bytes,
     png_suite_dir: Path,
     tmp_path: Path,
     representation: str,
 ) -> None:
-    profile = assets_dir.joinpath('icc', 'sRGB_v4_ICC_preference.icc').read_bytes()
+    profile = v4_profile
     (count,) = unpack_from('>I', profile, 128)
     for index in range(count):
         signature, offset, _ = unpack_from('>4sII', profile, 132 + 12 * index)

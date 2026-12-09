@@ -10,11 +10,6 @@ import pytest
 from png import PngCicp, PngDocument, PngIccProfile, PngImage, PngValidationError
 
 
-@pytest.fixture(params=['sRGB2014.icc', 'sRGB_v4_ICC_preference.icc'])
-def official_profile(assets_dir: Path, request) -> bytes:
-    return assets_dir.joinpath('icc', request.param).read_bytes()
-
-
 def _change(profile: bytes, offset: int, value: bytes, *, clear_id: bool = True) -> bytes:
     result = bytearray(profile)
     result[offset : offset + len(value)] = value
@@ -102,15 +97,15 @@ def test_profile_id_covers_payload_without_mutating_the_profile(official_profile
 
 
 @pytest.mark.parametrize('bit', [4, 15, 31])
-def test_v4_reserved_device_attribute_bits(assets_dir: Path, bit: int) -> None:
-    profile = assets_dir.joinpath('icc', 'sRGB_v4_ICC_preference.icc').read_bytes()
+def test_v4_reserved_device_attribute_bits(v4_profile: bytes, bit: int) -> None:
+    profile = v4_profile
     metadata = PngIccProfile('Reserved attribute', _change(profile, 56, pack('>Q', 1 << bit)))
     with pytest.raises(PngValidationError, match='attribute reserved bits'):
         metadata.validate_profile_tags()
 
 
-def test_v4_device_attribute_vendor_bits_are_preserved(assets_dir: Path) -> None:
-    profile = assets_dir.joinpath('icc', 'sRGB_v4_ICC_preference.icc').read_bytes()
+def test_v4_device_attribute_vendor_bits_are_preserved(v4_profile: bytes) -> None:
+    profile = v4_profile
     value = pack('>Q', 0xA5A5A5A50000000F)
     changed = _change(profile, 56, value)
     metadata = PngIccProfile('Vendor attributes', changed)

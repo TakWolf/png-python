@@ -44,11 +44,6 @@ def _rebuild(
 
 
 @pytest.fixture
-def v4_profile(assets_dir: Path) -> bytes:
-    return assets_dir.joinpath('icc', 'sRGB_v4_ICC_preference.icc').read_bytes()
-
-
-@pytest.fixture
 def v4_matrix(icc_profile_bytes: bytes, v4_profile: bytes) -> bytes:
     # These are tag/model test vectors, not new certified ICC profiles.
     tags = _tags(icc_profile_bytes)

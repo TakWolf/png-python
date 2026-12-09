@@ -43,11 +43,8 @@ def _tiff(
     )
 
 
-@pytest.mark.parametrize('name', ['sRGB2014.icc', 'sRGB_v4_ICC_preference.icc'])
-def test_official_icc_profiles_pass_and_embed_without_rewriting(
-    assets_dir: Path, png_suite_dir: Path, name: str
-) -> None:
-    original = assets_dir.joinpath('icc', name).read_bytes()
+def test_official_icc_profiles_pass_and_embed_without_rewriting(official_profile: bytes, png_suite_dir: Path) -> None:
+    original = official_profile
     metadata = PngIccProfile('Official ICC', original)
     metadata.validate_profile_structure()
     metadata.validate_profile_tags()

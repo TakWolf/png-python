@@ -133,8 +133,8 @@ def test_response_curve_truncation_and_code_order(damage):
 
 @pytest.mark.parametrize('kind', [b'meta', b'resp'])
 @pytest.mark.parametrize('damaged', [False, True])
-def test_collections_are_preserved_and_checked_before_png_writes(assets_dir, png_suite_dir, kind, damaged):
-    source = assets_dir.joinpath('icc', 'sRGB_v4_ICC_preference.icc').read_bytes()
+def test_collections_are_preserved_and_checked_before_png_writes(v4_profile, png_suite_dir, kind, damaged):
+    source = v4_profile
     payload = _dictionary([('Name', 'Value', None, None)]) if kind == b'meta' else _response(((0, 65535),) * 3)
     if damaged:
         payload = _u32(payload, 16 if kind == b'meta' else 12, 0xFFFFFFFF)

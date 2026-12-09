@@ -335,8 +335,8 @@ def _with_mpet(profile: bytes, tag: bytes, payload: bytes) -> bytes:
 
 
 @pytest.mark.parametrize('tag', [b'D2B0', b'D2B1', b'D2B2', b'D2B3', b'B2D0', b'B2D1', b'B2D2', b'B2D3'])
-def test_mpet_transform_tag_types_and_channel_context(assets_dir: Path, tag: bytes) -> None:
-    profile = assets_dir.joinpath('icc', 'sRGB_v4_ICC_preference.icc').read_bytes()
+def test_mpet_transform_tag_types_and_channel_context(v4_profile: bytes, tag: bytes) -> None:
+    profile = v4_profile
     PngIccProfile('Optional mpet', _with_mpet(profile, tag, _mpet([_matrix()]))).validate_profile_tags()
     with pytest.raises(PngValidationError, match='channel counts disagree'):
         PngIccProfile('Wrong channels', _with_mpet(profile, tag, _mpet([_matrix(1, 1)]))).validate_profile_tags()
@@ -359,13 +359,13 @@ def test_mpet_gray_channel_direction(tag: bytes) -> None:
 @pytest.mark.parametrize('representation', ['image', 'document'])
 @pytest.mark.parametrize('mode', ['known', 'unknown', 'damaged'])
 def test_mpet_png_roundtrip_and_write_protection(
-    assets_dir: Path,
+    v4_profile: bytes,
     png_suite_dir: Path,
     tmp_path: Path,
     representation: str,
     mode: str,
 ) -> None:
-    profile = assets_dir.joinpath('icc', 'sRGB_v4_ICC_preference.icc').read_bytes()
+    profile = v4_profile
     element = _element(b'zzzz', 3, 3, b'opaque future data\xff') if mode == 'unknown' else _matrix()
     if mode == 'damaged':
         element = element[:-4]

@@ -111,6 +111,16 @@ def icc_profile_bytes(assets_dir: Path) -> bytes:
 
 
 @pytest.fixture(scope='session')
+def v4_profile(assets_dir: Path) -> bytes:
+    return assets_dir.joinpath('icc', 'sRGB_v4_ICC_preference.icc').read_bytes()
+
+
+@pytest.fixture(params=[2, 4], ids=['sRGB2014.icc', 'sRGB_v4_ICC_preference.icc'])
+def official_profile(request: pytest.FixtureRequest, icc_profile_bytes: bytes, v4_profile: bytes) -> bytes:
+    return icc_profile_bytes if request.param == 2 else v4_profile
+
+
+@pytest.fixture(scope='session')
 def gray_icc_profile_bytes(icc_profile_bytes: bytes) -> bytes:
     """In-memory v2.4 gray model vector derived from the official RGB profile."""
     (count,) = unpack_from('>I', icc_profile_bytes, 128)
