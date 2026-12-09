@@ -1,5 +1,6 @@
 """ICC.1 multi-process element storage checks, without evaluating transforms."""
 
+from itertools import pairwise
 from math import prod
 from struct import iter_unpack, unpack_from
 
@@ -97,11 +98,9 @@ def _segmented_curve(data: memoryview) -> None:
     if not count or start > len(data):
         raise PngValidationError('ICC mpet curve segment count or breakpoint table is invalid')
     _floats(data, 12, start)
-    previous = None
-    for (breakpoint,) in iter_unpack('>f', data[12:start]):
-        if previous is not None and breakpoint < previous:
+    for (previous,), (breakpoint,) in pairwise(iter_unpack('>f', data[12:start])):
+        if breakpoint < previous:
             raise PngValidationError('ICC mpet curve breakpoints must not decrease')
-        previous = breakpoint
     for index in range(count):
         if start + 12 > len(data) or any(data[start + 4 : start + 8]):
             raise PngValidationError('ICC mpet curve segment header is invalid')
