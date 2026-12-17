@@ -4,6 +4,8 @@ from struct import pack, unpack_from
 
 import pytest
 
+from png import PngColorType
+
 _PROJECT_ROOT_DIR = Path(__file__).parents[1]
 _ASSETS_DIR = _PROJECT_ROOT_DIR.joinpath('assets')
 _PNG_SUITE_DIR = _ASSETS_DIR.joinpath('pngsuite')
@@ -46,6 +48,17 @@ def apng_dir() -> Path:
 @pytest.fixture(scope='session')
 def libpng_dir() -> Path:
     return _LIBPNG_DIR
+
+
+@pytest.fixture(
+    params=[
+        pytest.param((color, depth), id=f'{color.name.lower()}-{depth}')
+        for color in PngColorType
+        for depth in color.bit_depths
+    ]
+)
+def png_sample_format(request: pytest.FixtureRequest) -> tuple[PngColorType, int]:
+    return request.param
 
 
 @pytest.fixture(params=sorted(path.name for path in _LIBPNG_DIR.glob('*.png') if not path.name.startswith('ch')))

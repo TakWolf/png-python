@@ -18,26 +18,25 @@ from png import (
 )
 
 
-@pytest.mark.parametrize('color', list(PngColorType))
 @pytest.mark.parametrize('interlace', list(PngInterlaceMethod))
-def test_decoded_budget_matches_actual_scanlines(color, interlace):
-    for depth in color.bit_depths:
-        image = PngImage(
-            PngHeader((3, 3), depth, color, interlace_method=interlace),
-            [[0] * (3 * color.channels) for _row in range(3)],
-            palette=[(0, 0, 0)] if color == PngColorType.INDEXED_COLOR else None,
-        )
-        data = image.dump_to_bytes(filter_type=PngFilterType.NONE)
-        document = PngDocument.parse(data)
-        expected = len(zlib.decompress(b''.join(chunk.data for chunk in document.find_chunks(b'IDAT'))))
-        assert PngImage.parse(data, limits=PngReadLimits(max_decoded_bytes=expected)).bitmap == image.bitmap
-        for read in (PngDocument.parse, PngImage.parse):
-            with pytest.raises(PngLimitError) as caught:
-                read(data, limits=PngReadLimits(max_decoded_bytes=expected - 1))
-            assert caught.value.actual == expected
-            assert caught.value.limit == 'max_decoded_bytes'
-        with pytest.raises(PngLimitError):
-            PngImage.from_document(document, limits=PngReadLimits(max_decoded_bytes=expected - 1))
+def test_decoded_budget_matches_actual_scanlines(png_sample_format, interlace):
+    color, depth = png_sample_format
+    image = PngImage(
+        PngHeader((3, 3), depth, color, interlace_method=interlace),
+        [[0] * (3 * color.channels) for _row in range(3)],
+        palette=[(0, 0, 0)] if color == PngColorType.INDEXED_COLOR else None,
+    )
+    data = image.dump_to_bytes(filter_type=PngFilterType.NONE)
+    document = PngDocument.parse(data)
+    expected = len(zlib.decompress(b''.join(chunk.data for chunk in document.find_chunks(b'IDAT'))))
+    assert PngImage.parse(data, limits=PngReadLimits(max_decoded_bytes=expected)).bitmap == image.bitmap
+    for read in (PngDocument.parse, PngImage.parse):
+        with pytest.raises(PngLimitError) as caught:
+            read(data, limits=PngReadLimits(max_decoded_bytes=expected - 1))
+        assert caught.value.actual == expected
+        assert caught.value.limit == 'max_decoded_bytes'
+    with pytest.raises(PngLimitError):
+        PngImage.from_document(document, limits=PngReadLimits(max_decoded_bytes=expected - 1))
 
 
 def test_row_budget_counts_actual_nonempty_adam7_passes():

@@ -39,26 +39,26 @@ def test_compact_animation_samples_composition_and_roundtrip(apng_file):
         assert _rows(actual.bitmap) == expected.bitmap
 
 
-@pytest.mark.parametrize('color', list(PngColorType))
+@pytest.mark.parametrize('entrypoint', ['parse', 'from_document'])
 @pytest.mark.parametrize('interlace', list(PngInterlaceMethod))
-def test_compact_all_depths_and_entrypoints(color, interlace):
-    for depth in color.bit_depths:
-        maximum = (1 << depth) - 1
-        row = [index % (maximum + 1) for index in range(3 * color.channels)]
-        image = PngImage(
-            PngHeader((3, 3), depth, color, interlace_method=interlace),
-            [row.copy() for _index in range(3)],
-            palette=[(index, index, index) for index in range(1 << depth)]
-            if color == PngColorType.INDEXED_COLOR
-            else None,
-        )
-        data = image.dump_to_bytes()
-        results = (PngImage.parse(data, compact=True), PngImage.from_document(PngDocument.parse(data), compact=True))
-        for result in results:
-            assert _rows(result.bitmap) == image.bitmap
-            result.bitmap[0][0] = 1
-            assert result.bitmap[1][0] == 0
-            assert PngImage.parse(result.dump_to_bytes()).bitmap == _rows(result.bitmap)
+def test_compact_all_depths_and_entrypoints(png_sample_format, interlace, entrypoint):
+    color, depth = png_sample_format
+    maximum = (1 << depth) - 1
+    row = [index % (maximum + 1) for index in range(3 * color.channels)]
+    image = PngImage(
+        PngHeader((3, 3), depth, color, interlace_method=interlace),
+        [row.copy() for _index in range(3)],
+        palette=[(index, index, index) for index in range(1 << depth)] if color == PngColorType.INDEXED_COLOR else None,
+    )
+    data = image.dump_to_bytes()
+    if entrypoint == 'parse':
+        result = PngImage.parse(data, compact=True)
+    else:
+        result = PngImage.from_document(PngDocument.parse(data), compact=True)
+    assert _rows(result.bitmap) == image.bitmap
+    result.bitmap[0][0] = 1
+    assert result.bitmap[1][0] == 0
+    assert PngImage.parse(result.dump_to_bytes()).bitmap == _rows(result.bitmap)
 
 
 def test_compact_16bit_samples_have_numeric_order_and_encoding_does_not_mutate():
