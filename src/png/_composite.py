@@ -102,10 +102,13 @@ def render_frames(image: 'PngImage') -> Iterator[PngRenderedFrame]:
             previous = [canvas[y][start:end] for y in range(control.offset_y, control.offset_y + control.height)]
         for row_index, source in enumerate(rows):
             target = canvas[control.offset_y + row_index]
+            if control.blend_op == PngBlendOp.SOURCE:
+                target[start:end] = source
+                continue
             for index in range(0, len(source), 4):
                 position = start + index
                 red, green, blue, alpha = source[index : index + 4]
-                if control.blend_op == PngBlendOp.SOURCE:
+                if alpha == maximum:
                     target[position : position + 4] = [red, green, blue, alpha]
                 elif alpha:
                     destination_alpha = target[position + 3]

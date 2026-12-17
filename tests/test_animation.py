@@ -261,6 +261,43 @@ def test_over_with_translucent_destination(depth: int, half: int, expected: list
     assert list(image.render_frames())[-1].image.bitmap == [expected]
 
 
+@pytest.mark.parametrize('depth', [8, 16])
+@pytest.mark.parametrize('blend', list(PngBlendOp))
+@pytest.mark.parametrize('disposal', list(PngDisposeOp))
+def test_local_source_and_opaque_over_preserve_canvas_and_disposal(depth, blend, disposal):
+    maximum = (1 << depth) - 1
+    background = [[11, 22, 33, maximum // 2] * 4 for _ in range(4)]
+    local = [[101, 102, 103, 0, 201, 202, 203, maximum], [201, 202, 203, maximum, 101, 102, 103, 0]]
+    image = PngImage(
+        PngHeader((4, 4), bit_depth=depth),
+        deepcopy(background),
+        animation=PngAnimation(
+            default_image_control=PngFrameControl((4, 4)),
+            frames=[
+                PngFrame(PngFrameControl((2, 2), (1, 1), blend_op=blend, dispose_op=disposal), local),
+                PngFrame(PngFrameControl((1, 1), blend_op=PngBlendOp.OVER), [[99, 98, 97, 0]]),
+            ],
+        ),
+    )
+    expected = deepcopy(background)
+    expected[1][8:12] = expected[2][4:8] = [201, 202, 203, maximum]
+    if blend == PngBlendOp.SOURCE:
+        expected[1][4:8] = expected[2][8:12] = [101, 102, 103, 0]
+    disposed = deepcopy(expected)
+    if disposal == PngDisposeOp.BACKGROUND:
+        disposed[1][4:12] = disposed[2][4:12] = [0] * 8
+    elif disposal == PngDisposeOp.PREVIOUS:
+        disposed = deepcopy(background)
+
+    frames = list(image.render_frames())
+    assert [frame.image.bitmap for frame in frames] == [background, expected, disposed]
+    assert all(frame.image.header.bit_depth == depth for frame in frames)
+    assert image.bitmap == background
+    frames[1].image.bitmap[1][8] = 0
+    assert local[0][4] == 201
+    assert frames[2].image.bitmap == disposed
+
+
 def test_raw_apng_rechunking_preserves_animation() -> None:
     source = _animation_image().dump_to_bytes()
     document = PngDocument.parse(source)
