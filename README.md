@@ -19,6 +19,8 @@ Use `PngImage` for decoded pixels, palettes, metadata, and animation. Use
 re-encoding its pixel data. Objects expose mutable attributes; construct or edit
 them directly, then call `save()` or `dump_to_bytes()` to write the result.
 
+Run the first example to create `created.png`, which later examples load.
+
 ### Create an RGBA image
 
 This example creates a 2 × 2 image containing red, green, blue, and a partially
@@ -30,8 +32,8 @@ from png import PngHeader, PngImage
 image = PngImage(
     header=PngHeader(dimensions=(2, 2)),  # RGBA, 8 bits per sample by default
     bitmap=[
-        [255, 0, 0, 255, 0, 255, 0, 255],
-        [0, 0, 255, 255, 255, 255, 255, 128],
+        [255, 0, 0, 255, 0, 255, 0, 255],  # Red, green
+        [0, 0, 255, 255, 255, 255, 255, 128],  # Blue, translucent white
     ],
 )
 image.save('created.png')
@@ -53,27 +55,7 @@ Every row has `width * header.channels` integers. Color samples range from zero
 to `(1 << bit_depth) - 1`; palette indices select entries from `image.palette`.
 Decoded samples retain the stored bit depth, including 16-bit values.
 
-For large images, `PngImage.load(path, compact=True)`, `parse(data, compact=True)`
-and `from_document(document, compact=True)` store rows in mutable compact
-containers: `bytearray` for 1–8-bit samples and `array('H')` for 16-bit samples.
-Low-depth samples remain unpacked, one integer per sample. APNG local frames
-use the same storage. The default remains a list of integer lists.
-
-Compact rows support integer indexing and mutation. Their slice assignment
-follows the container's own rules (`bytes`/`bytearray` for `bytearray`, and a
-matching array for `array('H')`); use `list(row)` when a plain list is needed.
-16-bit integers retain their numeric value on every host; the library handles
-PNG's big-endian encoding. Saving never swaps the source array in place.
-`deepcopy()` makes independent rows, while constructors retain supplied rows.
-RGBA conversion and rendered snapshots continue to return independent list rows.
-The exported `PngRow` and `PngBitmap` aliases describe the supported containers.
-Integer array rows are encoded by sample value, even when their element width
-differs from the PNG bit depth. Changing `header.bit_depth` does not rescale
-samples; their values must already fit the target depth.
-
 ### Read and modify pixels
-
-Continue with `created.png` from the previous example:
 
 ```python
 from png import PngImage
@@ -92,32 +74,6 @@ For other files, inspect `header.color_type` and `header.channels` before editin
 samples. Changing the header's dimensions or color type also requires updating
 the bitmap and any dependent palette, transparency, or animation data. Saving
 validates the current model and re-encodes its samples.
-
-### Convert to RGBA
-
-`to_rgba()` returns an independent static RGBA copy of the default image:
-
-```python
-from png import PngImage
-
-image = PngImage.load('created.png')
-rgba = image.to_rgba()  # Preserve 16-bit samples; expand other inputs to RGBA8
-rgba.save('rgba.png')
-
-rgba8 = image.to_rgba(bit_depth=8)  # Explicitly scale 16-bit samples to 8 bits
-rgba16 = image.to_rgba(bit_depth=16)
-```
-
-Palette entries and tRNS become alpha samples. Transparency is matched at the
-original precision before scaling; explicit bit-depth changes use integer
-rounding on straight color and alpha samples. The source image is unchanged.
-
-The result copies applicable color descriptions and pHYs independently; it omits
-other metadata, including palette-dependent records. Grayscale ICC profiles are
-omitted because they cannot describe RGB samples. No color-space transform or
-tone mapping is performed. For APNG, this converts the default image (which may
-be a separate poster) and omits animation; use `render_frames()` for composited
-animation snapshots.
 
 ### Work with bytes and streams
 
@@ -182,8 +138,36 @@ indexed.save('indexed.png')
 `transparent_color` can also hold an RGB triple for a truecolor image. Images
 with an alpha channel store transparency in their samples instead of tRNS.
 
-For reference samples whose depth cannot be stored directly in PNG, use the
-source-depth factory:
+### Convert to RGBA
+
+`to_rgba()` returns an independent static RGBA copy of the default image:
+
+```python
+from png import PngImage
+
+image = PngImage.load('created.png')
+rgba = image.to_rgba()  # Preserve 16-bit samples; expand other inputs to RGBA8
+rgba.save('rgba.png')
+
+rgba8 = image.to_rgba(bit_depth=8)  # Explicitly scale 16-bit samples to 8 bits
+rgba16 = image.to_rgba(bit_depth=16)
+```
+
+Palette entries and tRNS become alpha samples. Transparency is matched at the
+original precision before scaling; explicit bit-depth changes use integer
+rounding on straight color and alpha samples. The source image is unchanged.
+
+The result copies applicable color descriptions and pHYs independently; it omits
+other metadata, including palette-dependent records. Grayscale ICC profiles are
+omitted because they cannot describe RGB samples. No color-space transform or
+tone mapping is performed. For APNG, this converts the default image (which may
+be a separate poster) and omits animation; use `render_frames()` for composited
+animation snapshots.
+
+### Scale samples from other bit depths
+
+For source samples at a depth PNG cannot store directly, such as 12-bit
+grayscale, use `from_samples()`:
 
 ```python
 from png import PngColorType, PngImage
@@ -204,41 +188,57 @@ depth in sBIT. A tuple such as `(10, 10, 10, 8)` specifies separate RGBA source
 depths. Palette indices use the ordinary constructor and are never scaled as
 intensities.
 
-### Add and edit metadata
+### Use compact rows
 
-Metadata objects live in `image.metadata`. Unicode text uses iTXt:
+For large images, pass `compact=True` to `PngImage.load()`, `parse()`, or
+`from_document()`. Rows then use `bytearray` for 1–8-bit samples and `array('H')`
+for 16-bit samples. Low-depth samples remain unpacked, one integer per sample;
+APNG local frames use the same storage. The default is a list of integer lists.
 
 ```python
-from png import PngGamma, PngImage, PngInternationalText, PngText
+from png import PngImage
+
+image = PngImage.load('created.png', compact=True)
+image.bitmap[0][:4] = bytes([255, 255, 0, 255])
+image.save('compact-edited.png')
+```
+
+Indexing and mutation work with both representations. Slice assignment follows
+the row container's rules: use `bytes`/`bytearray` for `bytearray` rows and a
+matching array for `array('H')` rows. Use `list(row)` for a plain list.
+
+Constructors retain supplied rows; use `deepcopy()` for independent copies.
+`to_rgba()` and rendered snapshots return independent list rows. Integer arrays
+are encoded by sample value, without changing their byte order in place.
+Changing `header.bit_depth` does not rescale samples; their values must already
+fit the target depth. `PngRow` and `PngBitmap` describe the supported containers.
+
+### Add and edit metadata
+
+Metadata objects live in `image.metadata`. Use `PngText` for Latin-1 text and
+`PngInternationalText` (iTXt) for Unicode:
+
+```python
+from png import PngImage, PngInternationalText, PngText
 
 image = PngImage.load('created.png')
-image.metadata.extend(
-    [
-        PngText('Author', 'Example'),
-        PngInternationalText(
-            keyword='Description',
-            text='Image description',
-            language_tag='en',
-            translated_keyword='Description',
-            compressed=True,
-        ),
-        PngGamma(45455),  # Stored integer; gamma is exactly 45455/100000
-    ]
-)
+image.metadata.append(PngText('Author', 'Example'))
+image.metadata.append(PngInternationalText('Description', '示例图像', language_tag='zh-Hans'))
 image.save('with-metadata.png')
 
 loaded = PngImage.load('with-metadata.png')
 for entry in loaded.find_metadata(b'iTXt'):
-    print(entry.keyword, entry.text, entry.language_tag)
     entry.text = 'Updated description'
 loaded.save('updated-metadata.png')
 ```
 
-`find_metadata()` returns references to the matching objects. Modify an existing
-singleton such as gAMA rather than appending a duplicate. Remove an entry with
-`image.metadata.remove(entry)`. Other structured types include color descriptions,
-physical dimensions, timestamps, background colors, significant bits, and
-suggested palettes.
+`find_metadata()` returns references, so editing an entry updates the image.
+Remove entries with `image.metadata.remove(entry)`. For singleton chunks such
+as gAMA, update the existing entry to avoid a duplicate. Other structured types
+include color descriptions, physical dimensions, timestamps, background colors,
+significant bits, and suggested palettes.
+
+### Embed ICC and Exif profiles
 
 To embed an existing ICC profile, supply its original bytes. This example needs
 an RGB profile in `profile.icc`, because `created.png` is RGBA:
@@ -249,7 +249,6 @@ from png import PngIccProfile, PngImage
 
 image = PngImage.load('created.png')
 profile = PngIccProfile('RGB profile', Path('profile.icc').read_bytes())
-profile.validate_profile_tags()
 image.metadata.append(profile)
 image.save('with-profile.png')
 ```
@@ -257,17 +256,25 @@ image.save('with-profile.png')
 Exif similarly uses `PngExif(profile_bytes)`. Its bytes start with the TIFF
 header (`II` or `MM`), without a JPEG APP1 marker or `Exif\0\0` prefix. ICC and
 Exif bytes are preserved; their supported structure and field checks run before
-PNG output. Exif thumbnails are retained as metadata, without JPEG/TIFF image
-decoding or automatic application of historical orientation.
+PNG output; see [Format and validation details](#format-and-validation-details).
+Exif thumbnails remain metadata; the library does not decode their pixels or
+apply Exif orientation to the bitmap.
+
+### Select color descriptions
 
 For a consumer that processes color descriptions, select only the formats and
 parameter values it understands:
 
 ```python
-from png import PngCicp, PngImage
+from png import PngCicp, PngGamma, PngImage
 
 image = PngImage.load('created.png')
-image.metadata.append(PngCicp(1, 13))  # BT.709 primaries, sRGB transfer function
+image.metadata.extend(
+    [
+        PngGamma(45455),  # Gamma is stored as an integer: 45455/100000
+        PngCicp(1, 13),  # BT.709 primaries, sRGB transfer function
+    ]
+)
 selected = image.select_color_metadata([b'cICP', b'sRGB', b'gAMA', b'cHRM'])
 print([entry.type for entry in selected])  # [b'cICP']
 ```
@@ -277,7 +284,7 @@ independent copies. It does not transform pixel samples or tone-map HDR content.
 PNG writers reject CICP code points reserved by the referenced H.273 (07/2024)
 specification; `PngCicp.validate_code_points()` also exposes that check.
 
-### Create and inspect an APNG
+### Create and render an APNG
 
 The default image can also be the first animation frame. Here a red canvas is
 followed by a local blue pixel blended into its top-right corner:
@@ -286,7 +293,6 @@ followed by a local blue pixel blended into its top-right corner:
 from png import (
     PngAnimation,
     PngBlendOp,
-    PngDisposeOp,
     PngFrame,
     PngFrameControl,
     PngHeader,
@@ -307,7 +313,6 @@ image = PngImage(
                     delay_num=1,
                     delay_den=2,
                     blend_op=PngBlendOp.OVER,
-                    dispose_op=PngDisposeOp.PREVIOUS,
                 ),
                 bitmap=[[0, 0, 255, 128]],
             )
@@ -315,6 +320,12 @@ image = PngImage(
     ),
 )
 image.save('animated.png')
+```
+
+Load the animation and export each composited frame:
+
+```python
+from png import PngImage
 
 loaded = PngImage.load('animated.png')
 print(loaded.animation.num_frames)  # 2
@@ -326,7 +337,9 @@ for number, rendered in enumerate(loaded.render_frames()):
 `default_image_control=None` makes `image.bitmap` a separate static fallback;
 all animation frames then belong in `animation.frames`. Every frame uses the
 image's color type, bit depth, and palette. Frame dimensions and offsets describe
-a rectangle within the canvas.
+a rectangle within the canvas. `blend_op` controls replacement or alpha blending;
+`dispose_op` controls whether that rectangle is kept, cleared, or restored before
+the next frame.
 
 `render_frames()` yields independent full-canvas RGBA snapshots for one play,
 with exact fractional delays. It does not wait or expand `num_plays` into loops.
@@ -397,15 +410,10 @@ read and recomputed on write.
 from png import PngError, PngImage, PngLimitError, PngReadLimits
 
 limits = PngReadLimits(
-    max_chunk_bytes=16 * 1024 * 1024,
     max_total_bytes=64 * 1024 * 1024,
-    max_chunks=10000,
     max_pixels=4_000_000,
-    max_total_pixels=16_000_000,
     max_frames=100,
     max_metadata_bytes=4 * 1024 * 1024,
-    max_row_bytes=1024 * 1024,
-    max_decoded_bytes=128 * 1024 * 1024,
 )
 try:
     image = PngImage.load('created.png', limits=limits)
@@ -420,6 +428,10 @@ except PngError as error:
 still be valid. Omitting `limits` adds no application caps. These limits count
 data sizes, not total Python memory usage. Invalid edited models raise
 `PngValidationError`; unsupported profile features raise `PngUnsupportedError`.
+
+Each limit defaults to `None` (unrestricted). Use `max_chunk_bytes` and
+`max_chunks` to cap individual chunk sizes and chunk counts. `max_total_pixels`
+caps cumulative pixels across the default image and additional APNG frames.
 
 `max_row_bytes` limits packed sample bytes in each actual scanline/pass,
 excluding its filter byte. `max_decoded_bytes` limits total decompressed scanline
