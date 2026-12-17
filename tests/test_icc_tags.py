@@ -2,66 +2,33 @@
 
 from io import BytesIO
 from pathlib import Path
-from struct import pack, unpack_from
+from struct import pack
 
 import pytest
 
 from png import PngDocument, PngIccProfile, PngImage, PngUnsupportedError, PngValidationError
-
-
-def _tags(profile: bytes) -> dict[bytes, bytes]:
-    (count,) = unpack_from('>I', profile, 128)
-    entries = (unpack_from('>4sII', profile, 132 + 12 * index) for index in range(count))
-    return {signature: profile[offset : offset + size] for signature, offset, size in entries}
-
-
-def _rebuild(
-    profile: bytes,
-    tags: dict[bytes, bytes],
-    *,
-    version: int | None = None,
-    profile_class: bytes | None = None,
-    color_space: bytes | None = None,
-) -> bytes:
-    """Repack a legal directory so each vector isolates tag checks, not bounds."""
-    header = bytearray(profile[:128])
-    header[84:100] = bytes(16)  # Repacked vectors no longer have the original Profile ID.
-    if version is not None:
-        header[8] = version
-    if profile_class is not None:
-        header[12:16] = profile_class
-    if color_space is not None:
-        header[16:20] = color_space
-    entries = []
-    body = bytearray()
-    offset = 132 + 12 * len(tags)
-    for signature, value in tags.items():
-        entries.append(pack('>4sII', signature, offset + len(body), len(value)))
-        body.extend(value)
-        body.extend(bytes(-len(value) % 4))
-    result = bytes(header) + pack('>I', len(tags)) + b''.join(entries) + bytes(body)
-    return pack('>I', len(result)) + result[4:]
+from tests.helpers.icc import lut16, profile_tags, rebuild_profile
 
 
 @pytest.fixture
 def v4_matrix(icc_profile_bytes: bytes, v4_profile: bytes) -> bytes:
     # These are tag/model test vectors, not new certified ICC profiles.
-    tags = _tags(icc_profile_bytes)
-    localized = _tags(v4_profile)
+    tags = profile_tags(icc_profile_bytes)
+    localized = profile_tags(v4_profile)
     tags.update({name: localized[name] for name in (b'desc', b'cprt')})
     for name in (b'dmnd', b'dmdd', b'vued'):
         if name in tags:
             tags[name] = localized[b'desc']
-    return _rebuild(icc_profile_bytes, tags, version=4)
+    return rebuild_profile(icc_profile_bytes, tags, version=4)
 
 
 @pytest.mark.parametrize('tag', [b'desc', b'cprt', b'wtpt'])
 @pytest.mark.parametrize('version', [2, 4])
 def test_icc_common_required_tags(icc_profile_bytes: bytes, v4_profile: bytes, version: int, tag: bytes) -> None:
     profile = icc_profile_bytes if version == 2 else v4_profile
-    tags = _tags(profile)
+    tags = profile_tags(profile)
     del tags[tag]
-    metadata = PngIccProfile('Missing', _rebuild(profile, tags))
+    metadata = PngIccProfile('Missing', rebuild_profile(profile, tags))
     metadata.validate_profile_structure()  # Directory bounds alone cannot find this.
     with pytest.raises(PngValidationError, match='required tags'):
         metadata.validate_profile_tags()
@@ -69,23 +36,23 @@ def test_icc_common_required_tags(icc_profile_bytes: bytes, v4_profile: bytes, v
 
 @pytest.mark.parametrize('profile_class', [b'scnr', b'mntr', b'prtr'])
 def test_icc_v4_gray_model_requires_gray_curve(v4_matrix: bytes, profile_class: bytes) -> None:
-    tags = _tags(v4_matrix)
+    tags = profile_tags(v4_matrix)
     tags[b'kTRC'] = tags[b'rTRC']
-    profile = _rebuild(v4_matrix, tags, profile_class=profile_class, color_space=b'GRAY')
+    profile = rebuild_profile(v4_matrix, tags, profile_class=profile_class, color_space=b'GRAY')
     PngIccProfile('Gray model', profile).validate_profile_tags()
     del tags[b'kTRC']
     with pytest.raises(PngValidationError, match='kTRC'):
-        PngIccProfile('Missing gray curve', _rebuild(profile, tags)).validate_profile_tags()
+        PngIccProfile('Missing gray curve', rebuild_profile(profile, tags)).validate_profile_tags()
 
 
 @pytest.mark.parametrize('profile_class', [b'scnr', b'mntr'])
 def test_icc_v4_matrix_is_an_alternative_to_lut(v4_matrix: bytes, profile_class: bytes) -> None:
-    profile = _rebuild(v4_matrix, _tags(v4_matrix), profile_class=profile_class)
+    profile = rebuild_profile(v4_matrix, profile_tags(v4_matrix), profile_class=profile_class)
     PngIccProfile('Matrix', profile).validate_profile_tags()
-    tags = _tags(profile)
+    tags = profile_tags(profile)
     del tags[b'rTRC']
     with pytest.raises(PngValidationError, match='A2B0'):
-        PngIccProfile('Incomplete matrix', _rebuild(profile, tags)).validate_profile_tags()
+        PngIccProfile('Incomplete matrix', rebuild_profile(profile, tags)).validate_profile_tags()
     # A matrix/TRC model requires XYZ PCS; Lab needs a LUT even with all six tags.
     profile = profile[:20] + b'Lab ' + profile[24:]
     with pytest.raises(PngValidationError, match='A2B0'):
@@ -94,7 +61,7 @@ def test_icc_v4_matrix_is_an_alternative_to_lut(v4_matrix: bytes, profile_class:
 
 def test_matrix_model_requires_three_device_components(v4_matrix: bytes) -> None:
     for color_space in (b'2CLR', b'CMYK'):
-        profile = _rebuild(v4_matrix, _tags(v4_matrix), profile_class=b'scnr', color_space=color_space)
+        profile = rebuild_profile(v4_matrix, profile_tags(v4_matrix), profile_class=b'scnr', color_space=color_space)
         with pytest.raises(PngValidationError, match='A2B0'):
             PngIccProfile('Non-three-component matrix', profile).validate_profile_tags()
 
@@ -114,9 +81,9 @@ def test_matrix_model_requires_three_device_components(v4_matrix: bytes) -> None
 def test_icc_v4_profile_class_required_tags(
     v4_profile: bytes, profile_class: bytes, remove: bytes, missing: str
 ) -> None:
-    tags = _tags(v4_profile)
+    tags = profile_tags(v4_profile)
     del tags[remove]
-    profile = _rebuild(
+    profile = rebuild_profile(
         v4_profile, tags, profile_class=profile_class, color_space=b'XYZ ' if profile_class == b'abst' else b'RGB '
     )
     with pytest.raises(PngValidationError, match=missing):
@@ -127,19 +94,6 @@ _MATRIX_TAGS = (b'rXYZ', b'gXYZ', b'bXYZ', b'rTRC', b'gTRC', b'bTRC')
 _TRANSFORM_TAGS = (b'A2B0', b'A2B1', b'A2B2', b'B2A0', b'B2A1', b'B2A2')
 
 
-def _lut16(inputs: int = 3, outputs: int = 3) -> bytes:
-    """A layout vector with two entries per table/grid dimension, not a certified transform."""
-    identity = pack('>9i', 65536, 0, 0, 0, 65536, 0, 0, 0, 65536)
-    return (
-        b'mft2'
-        + bytes(4)
-        + bytes((inputs, outputs, 2, 0))
-        + identity
-        + pack('>HH', 2, 2)
-        + bytes(4 * inputs + 2 * 2**inputs * outputs + 4 * outputs)
-    )
-
-
 @pytest.mark.parametrize('profile_class', [b'scnr', b'mntr', b'prtr'])
 @pytest.mark.parametrize('optional_luts', [False, True])
 def test_icc_v2_gray_requires_curve_even_with_optional_luts(
@@ -147,24 +101,24 @@ def test_icc_v2_gray_requires_curve_even_with_optional_luts(
     profile_class: bytes,
     optional_luts: bool,
 ) -> None:
-    tags = _tags(gray_icc_profile_bytes)
+    tags = profile_tags(gray_icc_profile_bytes)
     if optional_luts:
-        tags[b'A2B0'] = _lut16(1, 3)
-        tags[b'B2A0'] = _lut16(3, 1)
-    profile = _rebuild(gray_icc_profile_bytes, tags, profile_class=profile_class)
+        tags[b'A2B0'] = lut16(1, 3)
+        tags[b'B2A0'] = lut16(3, 1)
+    profile = rebuild_profile(gray_icc_profile_bytes, tags, profile_class=profile_class)
     PngIccProfile('Gray tag model', profile).validate_profile_tags()
     del tags[b'kTRC']
     with pytest.raises(PngValidationError, match='kTRC'):
-        PngIccProfile('Missing gray curve', _rebuild(profile, tags)).validate_profile_tags()
+        PngIccProfile('Missing gray curve', rebuild_profile(profile, tags)).validate_profile_tags()
 
 
 @pytest.mark.parametrize('missing', _MATRIX_TAGS)
 def test_icc_v2_display_requires_each_matrix_tag(icc_profile_bytes: bytes, missing: bytes) -> None:
-    tags = _tags(icc_profile_bytes)
-    tags.update({b'A2B0': _lut16(), b'B2A0': _lut16()})
+    tags = profile_tags(icc_profile_bytes)
+    tags.update({b'A2B0': lut16(), b'B2A0': lut16()})
     del tags[missing]
     with pytest.raises(PngValidationError, match=missing.decode()):
-        PngIccProfile('Incomplete v2 display', _rebuild(icc_profile_bytes, tags)).validate_profile_tags()
+        PngIccProfile('Incomplete v2 display', rebuild_profile(icc_profile_bytes, tags)).validate_profile_tags()
 
 
 def test_icc_v2_and_v4_display_lut_models_have_different_requirements(
@@ -172,9 +126,9 @@ def test_icc_v2_and_v4_display_lut_models_have_different_requirements(
     v4_matrix: bytes,
 ) -> None:
     for profile in (icc_profile_bytes, v4_matrix):
-        tags = {name: value for name, value in _tags(profile).items() if name not in _MATRIX_TAGS}
-        tags.update({b'A2B0': _lut16(), b'B2A0': _lut16()})
-        metadata = PngIccProfile('LUT display', _rebuild(profile, tags))
+        tags = {name: value for name, value in profile_tags(profile).items() if name not in _MATRIX_TAGS}
+        tags.update({b'A2B0': lut16(), b'B2A0': lut16()})
+        metadata = PngIccProfile('LUT display', rebuild_profile(profile, tags))
         if profile[8] == 2:
             with pytest.raises(PngValidationError, match='rTRC'):
                 metadata.validate_profile_tags()
@@ -185,12 +139,12 @@ def test_icc_v2_and_v4_display_lut_models_have_different_requirements(
 @pytest.mark.parametrize('tag', _TRANSFORM_TAGS)
 def test_icc_v2_lab_display_needs_a_multidimensional_transform(icc_profile_bytes: bytes, tag: bytes) -> None:
     profile = icc_profile_bytes[:20] + b'Lab ' + icc_profile_bytes[24:]
-    tags = _tags(profile)
-    without_lut = PngIccProfile('Lab display without LUT', _rebuild(profile, tags))
+    tags = profile_tags(profile)
+    without_lut = PngIccProfile('Lab display without LUT', rebuild_profile(profile, tags))
     with pytest.raises(PngValidationError, match='Lab display requires'):
         without_lut.validate_profile_tags()
-    tags[tag] = _lut16()
-    PngIccProfile('Lab display with LUT', _rebuild(profile, tags)).validate_profile_tags()
+    tags[tag] = lut16()
+    PngIccProfile('Lab display with LUT', rebuild_profile(profile, tags)).validate_profile_tags()
 
 
 @pytest.mark.parametrize('lab_pcs', [False, True])
@@ -198,39 +152,41 @@ def test_icc_v2_input_supports_matrix_or_lut(icc_profile_bytes: bytes, lab_pcs: 
     profile = icc_profile_bytes
     if lab_pcs:
         profile = profile[:20] + b'Lab ' + profile[24:]
-    tags = _tags(profile)
-    metadata = PngIccProfile('Input matrix', _rebuild(profile, tags, profile_class=b'scnr'))
+    tags = profile_tags(profile)
+    metadata = PngIccProfile('Input matrix', rebuild_profile(profile, tags, profile_class=b'scnr'))
     if lab_pcs:
         with pytest.raises(PngValidationError, match='A2B0'):
             metadata.validate_profile_tags()
     else:
         metadata.validate_profile_tags()
     tags = {name: value for name, value in tags.items() if name not in _MATRIX_TAGS}
-    tags[b'A2B0'] = _lut16()
-    metadata.profile = _rebuild(profile, tags, profile_class=b'scnr')
+    tags[b'A2B0'] = lut16()
+    metadata.profile = rebuild_profile(profile, tags, profile_class=b'scnr')
     metadata.validate_profile_tags()
     del tags[b'A2B0']
     with pytest.raises(PngValidationError, match='A2B0'):
-        PngIccProfile('Missing input model', _rebuild(profile, tags, profile_class=b'scnr')).validate_profile_tags()
+        PngIccProfile(
+            'Missing input model', rebuild_profile(profile, tags, profile_class=b'scnr')
+        ).validate_profile_tags()
 
 
 @pytest.mark.parametrize('missing', _TRANSFORM_TAGS + (b'gamt',))
 def test_icc_v2_color_output_requires_all_intents_and_gamut(icc_profile_bytes: bytes, missing: bytes) -> None:
-    tags = _tags(icc_profile_bytes)
-    tags.update({name: _lut16() for name in _TRANSFORM_TAGS})
-    tags[b'gamt'] = _lut16(3, 1)
-    profile = _rebuild(icc_profile_bytes, tags, profile_class=b'prtr')
+    tags = profile_tags(icc_profile_bytes)
+    tags.update({name: lut16() for name in _TRANSFORM_TAGS})
+    tags[b'gamt'] = lut16(3, 1)
+    profile = rebuild_profile(icc_profile_bytes, tags, profile_class=b'prtr')
     PngIccProfile('Output tag model', profile).validate_profile_tags()
     del tags[missing]
     with pytest.raises(PngValidationError, match=missing.decode()):
-        PngIccProfile('Missing output tag', _rebuild(profile, tags)).validate_profile_tags()
+        PngIccProfile('Missing output tag', rebuild_profile(profile, tags)).validate_profile_tags()
 
 
 @pytest.mark.parametrize(('profile_class', 'missing'), [(b'link', 'pseq'), (b'abst', 'A2B0'), (b'nmcl', 'ncl2')])
 def test_icc_v2_additional_class_required_tags(icc_profile_bytes: bytes, profile_class: bytes, missing: str) -> None:
-    profile = _rebuild(
+    profile = rebuild_profile(
         icc_profile_bytes,
-        _tags(icc_profile_bytes),
+        profile_tags(icc_profile_bytes),
         profile_class=profile_class,
         color_space=b'XYZ ' if profile_class == b'abst' else b'RGB ',
     )
@@ -240,13 +196,13 @@ def test_icc_v2_additional_class_required_tags(icc_profile_bytes: bytes, profile
 
 @pytest.mark.parametrize('missing', [b'A2B0', b'B2A0'])
 def test_icc_v2_colorspace_requires_both_directions(icc_profile_bytes: bytes, missing: bytes) -> None:
-    tags = _tags(icc_profile_bytes)
-    tags.update({b'A2B0': _lut16(), b'B2A0': _lut16()})
-    profile = _rebuild(icc_profile_bytes, tags, profile_class=b'spac')
+    tags = profile_tags(icc_profile_bytes)
+    tags.update({b'A2B0': lut16(), b'B2A0': lut16()})
+    profile = rebuild_profile(icc_profile_bytes, tags, profile_class=b'spac')
     PngIccProfile('ColorSpace tag model', profile).validate_profile_tags()
     del tags[missing]
     with pytest.raises(PngValidationError, match=missing.decode()):
-        PngIccProfile('Missing ColorSpace direction', _rebuild(profile, tags)).validate_profile_tags()
+        PngIccProfile('Missing ColorSpace direction', rebuild_profile(profile, tags)).validate_profile_tags()
 
 
 @pytest.mark.parametrize('representation', ['image', 'document'])
@@ -256,9 +212,9 @@ def test_icc_v2_missing_model_is_retained_on_read_and_blocks_output(
     tmp_path: Path,
     representation: str,
 ) -> None:
-    tags = _tags(gray_icc_profile_bytes)
+    tags = profile_tags(gray_icc_profile_bytes)
     del tags[b'kTRC']
-    profile = _rebuild(gray_icc_profile_bytes, tags)
+    profile = rebuild_profile(gray_icc_profile_bytes, tags)
     image = PngImage.load(png_suite_dir.joinpath('basn0g08.png'))
     image.metadata.append(PngIccProfile('Incomplete gray model', profile))
     document = image.to_document()
@@ -298,9 +254,9 @@ def test_icc_v2_missing_model_is_retained_on_read_and_blocks_output(
     ],
 )
 def test_icc_key_tag_types_and_counts(v4_matrix: bytes, tag: bytes, value: bytes) -> None:
-    tags = _tags(v4_matrix)
+    tags = profile_tags(v4_matrix)
     tags[tag] = value
-    metadata = PngIccProfile('Malformed tag', _rebuild(v4_matrix, tags))
+    metadata = PngIccProfile('Malformed tag', rebuild_profile(v4_matrix, tags))
     metadata.validate_profile_structure()
     with pytest.raises(PngValidationError, match='ICC'):
         metadata.validate_profile_tags()
@@ -308,16 +264,16 @@ def test_icc_key_tag_types_and_counts(v4_matrix: bytes, tag: bytes, value: bytes
 
 @pytest.mark.parametrize('count', [0, 1, 2, 1024])
 def test_icc_curve_count_encodings(v4_matrix: bytes, count: int) -> None:
-    tags = _tags(v4_matrix)
+    tags = profile_tags(v4_matrix)
     tags[b'rTRC'] = b'curv' + bytes(4) + pack('>I', count) + pack('>H', 256) * count
-    PngIccProfile('Curve', _rebuild(v4_matrix, tags)).validate_profile_tags()
+    PngIccProfile('Curve', rebuild_profile(v4_matrix, tags)).validate_profile_tags()
 
 
 @pytest.mark.parametrize(('function', 'count'), [(0, 1), (1, 3), (2, 4), (3, 5), (4, 7)])
 def test_icc_parametric_curve_encodings(v4_matrix: bytes, function: int, count: int) -> None:
-    tags = _tags(v4_matrix)
+    tags = profile_tags(v4_matrix)
     tags[b'rTRC'] = b'para' + bytes(4) + pack('>HH', function, 0) + pack('>i', 65536) * count
-    PngIccProfile('Parametric curve', _rebuild(v4_matrix, tags)).validate_profile_tags()
+    PngIccProfile('Parametric curve', rebuild_profile(v4_matrix, tags)).validate_profile_tags()
 
 
 @pytest.mark.parametrize(
@@ -334,7 +290,7 @@ def test_icc_parametric_curve_encodings(v4_matrix: bytes, function: int, count: 
     ],
 )
 def test_icc_v2_description_internal_fields(icc_profile_bytes: bytes, damage: str | None) -> None:
-    tags = _tags(icc_profile_bytes)
+    tags = profile_tags(icc_profile_bytes)
     # Includes all three strings, with their terminators and the fixed ScriptCode area.
     value = bytearray(
         b'desc'
@@ -363,18 +319,18 @@ def test_icc_v2_description_internal_fields(icc_profile_bytes: bytes, damage: st
         value[30] = 67
     tags[b'desc'] = bytes(value)
     if damage is None:
-        PngIccProfile('Description', _rebuild(icc_profile_bytes, tags)).validate_profile_tags()
+        PngIccProfile('Description', rebuild_profile(icc_profile_bytes, tags)).validate_profile_tags()
         return
     with pytest.raises(PngValidationError, match='ICC'):
-        PngIccProfile('Description', _rebuild(icc_profile_bytes, tags)).validate_profile_tags()
+        PngIccProfile('Description', rebuild_profile(icc_profile_bytes, tags)).validate_profile_tags()
 
 
 @pytest.mark.parametrize('value', [b'', b'no terminator', b'\x80\0'])
 def test_icc_v2_copyright_is_terminated_ascii(icc_profile_bytes: bytes, value: bytes) -> None:
-    tags = _tags(icc_profile_bytes)
+    tags = profile_tags(icc_profile_bytes)
     tags[b'cprt'] = b'text' + bytes(4) + value
     with pytest.raises(PngValidationError, match='ICC text'):
-        PngIccProfile('Copyright', _rebuild(icc_profile_bytes, tags)).validate_profile_tags()
+        PngIccProfile('Copyright', rebuild_profile(icc_profile_bytes, tags)).validate_profile_tags()
 
 
 def _localized(*, stride: int = 12) -> bytes:
@@ -397,16 +353,16 @@ def _localized(*, stride: int = 12) -> bytes:
 
 @pytest.mark.parametrize('stride', [12, 16])
 def test_icc_multilingual_shared_strings_and_record_stride(v4_profile: bytes, stride: int) -> None:
-    tags = _tags(v4_profile)
+    tags = profile_tags(v4_profile)
     tags[b'desc'] = _localized(stride=stride)
-    PngIccProfile('Multilingual', _rebuild(v4_profile, tags)).validate_profile_tags()
+    PngIccProfile('Multilingual', rebuild_profile(v4_profile, tags)).validate_profile_tags()
 
 
 @pytest.mark.parametrize(
     'damage', ['header', 'count', 'stride', 'odd_length', 'before_strings', 'outside_tag', 'invalid_utf16']
 )
 def test_icc_multilingual_record_and_string_bounds(v4_profile: bytes, damage: str) -> None:
-    tags = _tags(v4_profile)
+    tags = profile_tags(v4_profile)
     value = bytearray(_localized())
     if damage == 'header':
         value = value[:12]
@@ -423,18 +379,18 @@ def test_icc_multilingual_record_and_string_bounds(v4_profile: bytes, damage: st
     else:
         value[-2:] = b'\x00A'  # Leaves an unpaired high surrogate.
     tags[b'desc'] = bytes(value)
-    metadata = PngIccProfile('Multilingual', _rebuild(v4_profile, tags))
+    metadata = PngIccProfile('Multilingual', rebuild_profile(v4_profile, tags))
     metadata.validate_profile_structure()
     with pytest.raises(PngValidationError, match='ICC'):
         metadata.validate_profile_tags()
 
 
 def test_icc_unknown_version_and_class_are_reported_explicitly(v4_profile: bytes) -> None:
-    metadata = PngIccProfile('Future version', _rebuild(v4_profile, _tags(v4_profile), version=5))
+    metadata = PngIccProfile('Future version', rebuild_profile(v4_profile, profile_tags(v4_profile), version=5))
     metadata.validate_profile_structure()
     with pytest.raises(PngUnsupportedError, match='version 5'):
         metadata.validate_profile_tags()
-    metadata.profile = _rebuild(v4_profile, _tags(v4_profile), profile_class=b'????')
+    metadata.profile = rebuild_profile(v4_profile, profile_tags(v4_profile), profile_class=b'????')
     with pytest.raises(PngValidationError, match='profile class'):
         metadata.validate_profile_tags()
 
@@ -446,9 +402,9 @@ def test_icc_tag_errors_are_preserved_on_read_but_block_writes(
     tmp_path: Path,
     representation: str,
 ) -> None:
-    tags = _tags(icc_profile_bytes)
+    tags = profile_tags(icc_profile_bytes)
     del tags[b'wtpt']
-    profile = _rebuild(icc_profile_bytes, tags)
+    profile = rebuild_profile(icc_profile_bytes, tags)
     image = PngImage.load(png_suite_dir.joinpath('basn2c08.png'))
     image.metadata.append(PngIccProfile('Inspect missing white point', profile))
     document = image.to_document()

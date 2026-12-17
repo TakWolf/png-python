@@ -4,7 +4,7 @@ from struct import pack
 import pytest
 
 from png import PngExif, PngImage, PngValidationError
-from tests.test_profiles import _tiff
+from tests.helpers.exif import tiff
 
 
 def _payload_arrays(endian, offsets_tag, count_tag, kind, offsets, sizes):
@@ -23,7 +23,7 @@ def _payload_arrays(endian, offsets_tag, count_tag, kind, offsets, sizes):
         else:
             value = encoded + bytes(4 - len(encoded))
         fields.append((tag, value_kind, len(values), value))
-    return _tiff(fields, endian=endian, tail=bytes(external) + bytes(32))
+    return tiff(fields, endian=endian, tail=bytes(external) + bytes(32))
 
 
 @pytest.mark.parametrize('endian', ['<', '>'])
@@ -48,7 +48,7 @@ def test_strip_tile_payload_errors(offsets_tag, count_tag, damage):
         lengths = [1]
     data = _payload_arrays('>', offsets_tag, count_tag, 4, offsets, lengths)
     if damage == 'unpaired':
-        data = _tiff([(offsets_tag, 4, 1, pack('>I', 26))], tail=b'abc')
+        data = tiff([(offsets_tag, 4, 1, pack('>I', 26))], tail=b'abc')
     elif damage == 'bad_type':
         data = data[:12] + pack('>H', 7) + data[14:]
     with pytest.raises(PngValidationError, match='Exif'):
@@ -60,7 +60,7 @@ def test_strip_tile_payload_errors(offsets_tag, count_tag, damage):
 def test_exif_utf8_type_129(endian, value, png_suite_dir):
     encoded = value.encode('utf-8') + b'\0'
     inline = encoded + bytes(4 - len(encoded)) if len(encoded) <= 4 else pack(endian + 'I', 26)
-    data = _tiff([(0x010E, 129, len(encoded), inline)], endian=endian, tail=encoded if len(encoded) > 4 else b'')
+    data = tiff([(0x010E, 129, len(encoded), inline)], endian=endian, tail=encoded if len(encoded) > 4 else b'')
     PngExif(data).validate_profile_tags()
     assert PngExif.from_chunk(PngExif(data).to_chunk()).profile == data
     image = PngImage.load(png_suite_dir.joinpath('basn2c08.png'))
@@ -75,14 +75,14 @@ def test_exif_utf8_type_129(endian, value, png_suite_dir):
     [(129, b'\xc0\x80\0'), (129, b'\xed\xa0\x80\0'), (129, b'no\0x'), (2, b'\x80\0'), (2, b'no\0x')],
 )
 def test_exif_text_requires_valid_encoding_and_terminator(kind, encoded):
-    data = _tiff([(0x010E, kind, len(encoded), encoded + bytes(4 - len(encoded)))])
+    data = tiff([(0x010E, kind, len(encoded), encoded + bytes(4 - len(encoded)))])
     with pytest.raises(PngValidationError, match='Exif'):
         PngExif(data).validate_profile_structure()
 
 
 @pytest.mark.parametrize(('kind', 'count', 'value'), [(4, 1, 1), (3, 2, 1), (3, 1, 0), (3, 1, 9)])
 def test_orientation_errors_are_retained_but_block_png_writes(png_suite_dir, kind, count, value):
-    data = _tiff([(0x0112, kind, count, pack('>I', value) if kind == 4 else pack('>HH', value, 0))])
+    data = tiff([(0x0112, kind, count, pack('>I', value) if kind == 4 else pack('>HH', value, 0))])
     metadata = PngExif(data)
     metadata.validate_profile_structure()
     image = PngImage.load(png_suite_dir.joinpath('basn2c08.png'))
@@ -110,9 +110,9 @@ def test_exif_image_directory_chain_is_distinct_from_tiff_structure():
     ('tag', 'kind', 'count'), [(0x9000, 2, 4), (0x9000, 7, 3), (0xA001, 4, 1), (0xA002, 3, 2), (0x010E, 7, 1)]
 )
 def test_present_exif_standard_fields_have_their_declared_types(tag, kind, count):
-    raw = _tiff([(tag, kind, count, bytes(4))])
+    raw = tiff([(tag, kind, count, bytes(4))])
     if tag >= 0x9000:
-        raw = _tiff([(0x8769, 4, 1, pack('>I', 26))], tail=raw[8:])
+        raw = tiff([(0x8769, 4, 1, pack('>I', 26))], tail=raw[8:])
     metadata = PngExif(raw)
     metadata.validate_profile_structure()
     with pytest.raises(PngValidationError, match='Exif'):
@@ -120,8 +120,8 @@ def test_present_exif_standard_fields_have_their_declared_types(tag, kind, count
 
 
 def _child_ifd(pointer, entries):
-    child = _tiff(entries)[8:]
-    return _tiff([(pointer, 4, 1, pack('>I', 26))], tail=child)
+    child = tiff(entries)[8:]
+    return tiff([(pointer, 4, 1, pack('>I', 26))], tail=child)
 
 
 def test_ifd_namespaces_do_not_confuse_gps_and_interoperability():
@@ -161,4 +161,4 @@ def test_exif_ifd_version_and_reference_dependencies(pointer, entries):
 
 def test_exif_utf8_bom_is_forbidden():
     with pytest.raises(PngValidationError, match='BOM'):
-        PngExif(_tiff([(0x010E, 129, 4, b'\xef\xbb\xbf\0')])).validate_profile_structure()
+        PngExif(tiff([(0x010E, 129, 4, b'\xef\xbb\xbf\0')])).validate_profile_structure()

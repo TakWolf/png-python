@@ -8,6 +8,7 @@ import pytest
 
 from png import PngDocument, PngIccProfile, PngImage, PngValidationError
 from png._icc_lut import validate_lut, validate_lut_context
+from tests.helpers.binary import replace_u32
 
 _IDENTITY = pack('>9i', 65536, 0, 0, 0, 65536, 0, 0, 0, 65536)
 
@@ -69,10 +70,6 @@ def _multi(
         + b''.join(pack('>I', offsets.get(name, 0)) for name in 'BXMCA')
         + bytes(body)
     )
-
-
-def _u32(data: bytes, offset: int, value: int) -> bytes:
-    return data[:offset] + pack('>I', value) + data[offset + 4 :]
 
 
 @pytest.mark.parametrize('kind', [b'mft1', b'mft2'])
@@ -256,7 +253,7 @@ def test_multifunction_lut_shared_curve_groups_and_suffixes(kind: bytes) -> None
     data = _multi(kind, 'BMXAC', inputs=1 if kind == b'mAB ' else 3, outputs=3 if kind == b'mAB ' else 1)
     (first,) = unpack_from('>I', data, 12)
     # A's single curve aliases the second of the three B/M curves.
-    data = _u32(_u32(data, 20, first), 28, first + 12)
+    data = replace_u32(replace_u32(data, 20, first), 28, first + 12)
     validate_lut(data)
 
 
@@ -304,7 +301,7 @@ def test_lut_channels_match_transform_direction(
 
 def test_legacy_lut_matrix_identity_depends_on_pcs_input() -> None:
     data = _legacy(b'mft2')
-    nonidentity = _u32(data, 12, 32768)
+    nonidentity = replace_u32(data, 12, 32768)
     for signature, pcs in ((b'A2B0', b'XYZ '), (b'B2A0', b'Lab ')):
         with pytest.raises(PngValidationError, match='matrix must be identity'):
             validate_lut_context(bytes(12) + b'mntrRGB ' + pcs, signature, nonidentity)
@@ -324,7 +321,7 @@ def test_official_lut_corruption_is_preserved_but_not_written(
         signature, offset, _ = unpack_from('>4sII', profile, 132 + 12 * index)
         if signature == b'A2B0':
             # The containing ICC directory and LUT header remain legal.
-            profile = _u32(profile, offset + 12, 0xFFFFFFFC)
+            profile = replace_u32(profile, offset + 12, 0xFFFFFFFC)
             profile = profile[:84] + bytes(16) + profile[100:]  # Isolate LUT validity from ID validity.
             break
     else:

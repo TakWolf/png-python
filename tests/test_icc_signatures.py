@@ -6,7 +6,7 @@ from struct import pack
 import pytest
 
 from png import PngDocument, PngIccProfile, PngImage, PngValidationError
-from tests.test_icc_tags import _rebuild, _tags
+from tests.helpers.icc import profile_tags, rebuild_profile
 
 _TECHNOLOGIES = (
     b'fscn',
@@ -46,16 +46,16 @@ def _signature(value):
 
 @pytest.mark.parametrize('technology', _TECHNOLOGIES)
 def test_defined_icc_technology_signatures(v4_profile, technology):
-    tags = _tags(v4_profile)
+    tags = profile_tags(v4_profile)
     tags[b'tech'] = _signature(technology)
-    PngIccProfile('Technology vector', _rebuild(v4_profile, tags)).validate_profile_tags()
+    PngIccProfile('Technology vector', rebuild_profile(v4_profile, tags)).validate_profile_tags()
 
 
 @pytest.mark.parametrize('tag', [b'rig0', b'rig2'])
 def test_defined_reference_medium_gamut(v4_profile, tag):
-    tags = _tags(v4_profile)
+    tags = profile_tags(v4_profile)
     tags[tag] = _signature(b'prmg')
-    PngIccProfile('Gamut vector', _rebuild(v4_profile, tags)).validate_profile_tags()
+    PngIccProfile('Gamut vector', rebuild_profile(v4_profile, tags)).validate_profile_tags()
 
 
 @pytest.mark.parametrize(
@@ -76,9 +76,9 @@ def test_defined_reference_medium_gamut(v4_profile, tag):
     ],
 )
 def test_undefined_or_wrong_context_signatures_are_rejected(v4_profile, tag, value):
-    tags = _tags(v4_profile)
+    tags = profile_tags(v4_profile)
     tags[tag] = _signature(value)
-    metadata = PngIccProfile('Wrong signature', _rebuild(v4_profile, tags))
+    metadata = PngIccProfile('Wrong signature', rebuild_profile(v4_profile, tags))
     metadata.validate_profile_structure()  # Directory and signatureType are still sound.
     assert PngIccProfile.from_chunk(metadata.to_chunk()).profile == metadata.profile
     with pytest.raises(PngValidationError, match='signature'):
@@ -86,20 +86,20 @@ def test_undefined_or_wrong_context_signatures_are_rejected(v4_profile, tag, val
 
 
 def test_arbitrary_private_signature_type_remains_opaque(v4_profile):
-    tags = _tags(v4_profile)
+    tags = profile_tags(v4_profile)
     tags[b'priv'] = _signature(bytes.fromhex('ff0080fe'))
-    PngIccProfile('Private signature', _rebuild(v4_profile, tags)).validate_profile_tags()
+    PngIccProfile('Private signature', rebuild_profile(v4_profile, tags)).validate_profile_tags()
 
 
 def test_v4_signature_tables_are_not_imposed_on_v2_optional_tags(icc_profile_bytes):
-    tags = _tags(icc_profile_bytes)
+    tags = profile_tags(icc_profile_bytes)
     tags.update({tag: _signature(b'new!') for tag in (b'tech', b'rig0', b'rig2')})
-    PngIccProfile('V2 optional data', _rebuild(icc_profile_bytes, tags)).validate_profile_tags()
+    PngIccProfile('V2 optional data', rebuild_profile(icc_profile_bytes, tags)).validate_profile_tags()
 
 
 def test_shared_signature_data_is_checked_in_each_tag_context(v4_profile):
     tags = {b'priv': _signature(b'CRT ')}
-    tags.update({tag: data for tag, data in _tags(v4_profile).items() if tag != b'rig0'})
+    tags.update({tag: data for tag, data in profile_tags(v4_profile).items() if tag != b'rig0'})
     tags[b'rig0'] = _signature(b'CRT ')
     # Pack one actual element for both entries: content is valid for a private
     # signature, but does not denote the standard perceptual reference gamut.
@@ -124,9 +124,9 @@ def test_shared_signature_data_is_checked_in_each_tag_context(v4_profile):
 def test_bad_signature_values_are_readable_and_do_not_touch_output(
     v4_profile, tag, representation, png_suite_dir, tmp_path
 ):
-    tags = _tags(v4_profile)
+    tags = profile_tags(v4_profile)
     tags[tag] = _signature(b'bad!')
-    profile = _rebuild(v4_profile, tags)
+    profile = rebuild_profile(v4_profile, tags)
     image = PngImage.load(png_suite_dir.joinpath('basn2c08.png'))
     image.metadata.append(PngIccProfile('Inspect invalid signature', profile))
     document = image.to_document()

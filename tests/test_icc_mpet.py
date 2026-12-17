@@ -8,6 +8,8 @@ import pytest
 
 from png import PngDocument, PngIccProfile, PngImage, PngUnsupportedError, PngValidationError
 from png._icc_mpet import validate_mpet, validate_mpet_context
+from tests.helpers.binary import replace_u32
+from tests.helpers.icc import append_tag
 
 
 def _element(kind: bytes, inputs: int, outputs: int, payload: bytes = b'') -> bytes:
@@ -65,10 +67,6 @@ def _clut(inputs: int = 3, outputs: int = 3) -> bytes:
     )
 
 
-def _u32(data: bytes, offset: int, value: int) -> bytes:
-    return data[:offset] + pack('>I', value) + data[offset + 4 :]
-
-
 @pytest.mark.parametrize(
     'elements',
     [
@@ -113,7 +111,7 @@ def test_unknown_elements_still_obey_common_storage_rules(damage: str) -> None:
     elif damage == 'channels':
         data = data[:32] + bytes(2) + data[34:]
     else:
-        data = _u32(data, 28, 1)
+        data = replace_u32(data, 28, 1)
     with pytest.raises(PngValidationError, match='ICC'):
         validate_mpet(data)
 
@@ -154,24 +152,24 @@ def test_mpet_headers_positions_and_element_sizes(damage: str) -> None:
     elif damage == 'zero_outputs':
         data = data[:10] + bytes(2) + data[12:]
     elif damage == 'zero_count':
-        data = _u32(data, 12, 0)
+        data = replace_u32(data, 12, 0)
     elif damage == 'table_count':
-        data = _u32(data, 12, 0xFFFFFFFF)
+        data = replace_u32(data, 12, 0xFFFFFFFF)
     elif damage == 'offset_header':
-        data = _u32(data, 16, 12)
+        data = replace_u32(data, 16, 12)
     elif damage == 'offset_odd':
-        data = _u32(data, 16, 25)
+        data = replace_u32(data, 16, 25)
     elif damage == 'offset_outside':
-        data = _u32(data, 16, 0xFFFFFFFC)
+        data = replace_u32(data, 16, 0xFFFFFFFC)
     elif damage == 'first_stored':
         data = data[:24] + bytes(4) + data[24:]
-        data = _u32(data, 16, 28)
+        data = replace_u32(data, 16, 28)
     elif damage == 'short_element':
-        data = _u32(data, 20, 8)
+        data = replace_u32(data, 20, 8)
     elif damage == 'element_extent':
-        data = _u32(data, 20, 0xFFFFFFFF)
+        data = replace_u32(data, 20, 0xFFFFFFFF)
     elif damage == 'element_reserved':
-        data = _u32(data, 28, 1)
+        data = replace_u32(data, 28, 1)
     elif damage == 'element_zero':
         data = data[:32] + bytes(2) + data[34:]
     elif damage == 'input_chain':
@@ -252,7 +250,7 @@ def test_mpet_curve_positions_and_segment_bounds(damage: str) -> None:
     if damage == 'curve_signature':
         curve = b'curv' + curve[4:]
     elif damage == 'curve_reserved':
-        curve = _u32(curve, 4, 1)
+        curve = replace_u32(curve, 4, 1)
     elif damage == 'zero_segments':
         curve = curve[:8] + bytes(2) + curve[10:]
     elif damage == 'segment_reserved':
@@ -283,9 +281,9 @@ def test_mpet_curve_positions_and_segment_bounds(damage: str) -> None:
     elif damage == 'curve_table':
         element = element[:20]
     elif damage == 'curve_offset':
-        element = _u32(element, 12, 12)
+        element = replace_u32(element, 12, 12)
     elif damage == 'curve_size':
-        element = _u32(element, 16, 8)
+        element = replace_u32(element, 16, 8)
     with pytest.raises(PngValidationError, match='ICC'):
         validate_mpet(_mpet([element]))
 
@@ -293,55 +291,39 @@ def test_mpet_curve_positions_and_segment_bounds(damage: str) -> None:
 @pytest.mark.parametrize('bits', [0, 0x80000000, 0x00800000, 0x7F7FFFFF, 0xBF800000])
 def test_mpet_signed_zero_and_normal_floats(bits: int) -> None:
     matrix = _matrix()
-    validate_mpet(_mpet([_u32(matrix, 12, bits)]))
+    validate_mpet(_mpet([replace_u32(matrix, 12, bits)]))
 
 
 @pytest.mark.parametrize('bits', [1, 0x80000001, 0x7F800000, 0xFF800000, 0x7FC00000])
 @pytest.mark.parametrize('location', ['matrix', 'clut', 'formula', 'sample', 'breakpoint'])
 def test_mpet_rejects_subnormal_and_nonfinite_floats(bits: int, location: str) -> None:
     if location == 'matrix':
-        element = _u32(_matrix(), 12, bits)
+        element = replace_u32(_matrix(), 12, bits)
     elif location == 'clut':
-        element = _u32(_clut(), 28, bits)
+        element = replace_u32(_clut(), 28, bits)
     else:
         formula = _formula()
         sample = _sample()
         if location == 'formula':
-            formula = _u32(formula, 12, bits)
+            formula = replace_u32(formula, 12, bits)
         elif location == 'sample':
-            sample = _u32(sample, 12, bits)
+            sample = replace_u32(sample, 12, bits)
         curve = _curve([formula, sample, _formula()], (0, 1))
         if location == 'breakpoint':
-            curve = _u32(curve, 12, bits)
+            curve = replace_u32(curve, 12, bits)
         element = _curves([curve] * 3)
     with pytest.raises(PngValidationError, match='float32'):
         validate_mpet(_mpet([element]))
 
 
-def _with_mpet(profile: bytes, tag: bytes, payload: bytes) -> bytes:
-    (count,) = unpack_from('>I', profile, 128)
-    entries = [unpack_from('>4sII', profile, 132 + 12 * index) for index in range(count)]
-    tags = [(kind, profile[offset : offset + size]) for kind, offset, size in entries] + [(tag, payload)]
-    table = bytearray()
-    body = bytearray()
-    for kind, value in tags:
-        table.extend(pack('>4sII', kind, 132 + 12 * len(tags) + len(body), len(value)))
-        body.extend(value)
-        body.extend(bytes(-len(body) % 4))
-    header = bytearray(profile[:128])
-    header[84:100] = bytes(16)
-    result = bytes(header) + pack('>I', len(tags)) + bytes(table) + bytes(body)
-    return _u32(result, 0, len(result))
-
-
 @pytest.mark.parametrize('tag', [b'D2B0', b'D2B1', b'D2B2', b'D2B3', b'B2D0', b'B2D1', b'B2D2', b'B2D3'])
 def test_mpet_transform_tag_types_and_channel_context(v4_profile: bytes, tag: bytes) -> None:
     profile = v4_profile
-    PngIccProfile('Optional mpet', _with_mpet(profile, tag, _mpet([_matrix()]))).validate_profile_tags()
+    PngIccProfile('Optional mpet', append_tag(profile, tag, _mpet([_matrix()]))).validate_profile_tags()
     with pytest.raises(PngValidationError, match='channel counts disagree'):
-        PngIccProfile('Wrong channels', _with_mpet(profile, tag, _mpet([_matrix(1, 1)]))).validate_profile_tags()
+        PngIccProfile('Wrong channels', append_tag(profile, tag, _mpet([_matrix(1, 1)]))).validate_profile_tags()
     with pytest.raises(PngValidationError, match='invalid tag type'):
-        PngIccProfile('Wrong type', _with_mpet(profile, tag, b'XYZ ' + bytes(16))).validate_profile_tags()
+        PngIccProfile('Wrong type', append_tag(profile, tag, b'XYZ ' + bytes(16))).validate_profile_tags()
 
 
 @pytest.mark.parametrize('tag', [b'D2B0', b'D2B3', b'B2D0', b'B2D3'])
@@ -369,7 +351,7 @@ def test_mpet_png_roundtrip_and_write_protection(
     element = _element(b'zzzz', 3, 3, b'opaque future data\xff') if mode == 'unknown' else _matrix()
     if mode == 'damaged':
         element = element[:-4]
-    profile = _with_mpet(profile, b'D2B0', _mpet([element]))
+    profile = append_tag(profile, b'D2B0', _mpet([element]))
     image = PngImage.load(png_suite_dir.joinpath('basn2c08.png'))
     image.metadata.append(PngIccProfile('Multi-process', profile))
     document = image.to_document()

@@ -4,7 +4,7 @@ import pytest
 
 from png import PngIccProfile, PngValidationError
 from png._icc_misc import validate_misc, validate_misc_context
-from tests.test_icc_tags import _lut16, _rebuild, _tags
+from tests.helpers.icc import lut16, profile_tags, rebuild_profile
 
 
 def _payload(kind, body):
@@ -102,33 +102,33 @@ def test_icc_cicp_context(device, category, matrix, valid):
 
 def test_icc_optional_tag_type_and_private_type_dispatch(v4_profile):
     profile = v4_profile
-    tags = _tags(profile)
+    tags = profile_tags(profile)
     tags[b'meas'] = _payload(b'sig ', b'TEST')
     with pytest.raises(PngValidationError, match='invalid tag type'):
-        PngIccProfile('Optional type', _rebuild(profile, tags)).validate_profile_tags()
+        PngIccProfile('Optional type', rebuild_profile(profile, tags)).validate_profile_tags()
     del tags[b'meas']
     tags[b'priv'] = _payload(b'ui64', bytes(7))
     with pytest.raises(PngValidationError, match='numeric array'):
-        PngIccProfile('Private array', _rebuild(profile, tags)).validate_profile_tags()
+        PngIccProfile('Private array', rebuild_profile(profile, tags)).validate_profile_tags()
 
 
 @pytest.mark.parametrize(('category', 'missing'), [(b'prtr', b'clrt'), (b'link', b'clrt'), (b'link', b'clot')])
 def test_nclr_conditional_colorant_tables(v4_profile, category, missing):
     profile = v4_profile
-    tags = _tags(profile)
-    tags.update({name: _lut16() for name in (b'A2B0', b'A2B1', b'A2B2', b'B2A0', b'B2A1', b'B2A2')})
-    tags[b'gamt'] = _lut16(3, 1)
+    tags = profile_tags(profile)
+    tags.update({name: lut16() for name in (b'A2B0', b'A2B1', b'A2B2', b'B2A0', b'B2A1', b'B2A2')})
+    tags[b'gamt'] = lut16(3, 1)
     tags[b'pseq'] = b'pseq' + bytes(8)
     table = _payload(b'clrt', pack('>I', 3) + b''.join(bytes((65 + i,)) + bytes(31) + bytes(6) for i in range(3)))
     tags.update({b'clrt': table, b'clot': table})
     if category == b'prtr':
         del tags[b'clot']
-    rebuilt = _rebuild(profile, tags, color_space=b'3CLR', profile_class=category)
+    rebuilt = rebuild_profile(profile, tags, color_space=b'3CLR', profile_class=category)
     if category == b'link':
         rebuilt = rebuilt[:20] + b'3CLR' + rebuilt[24:]
     PngIccProfile('NCLR', rebuilt).validate_profile_tags()
     del tags[missing]
-    rebuilt = _rebuild(rebuilt, tags)
+    rebuilt = rebuild_profile(rebuilt, tags)
     with pytest.raises(PngValidationError, match=missing.decode()):
         PngIccProfile('Missing colorants', rebuilt).validate_profile_tags()
 
@@ -136,25 +136,25 @@ def test_nclr_conditional_colorant_tables(v4_profile, category, missing):
 @pytest.mark.parametrize('state', [b'scoe', b'sape', b'fpce', b'rhoc', b'rpoc'])
 def test_colorimetric_image_state_requires_viewing_conditions(v4_profile, state):
     profile = v4_profile
-    tags = _tags(profile)
+    tags = profile_tags(profile)
     tags.pop(b'chad', None)
     tags[b'ciis'] = _payload(b'sig ', state)
     with pytest.raises(PngValidationError, match='view'):
-        PngIccProfile('Image state', _rebuild(profile, tags)).validate_profile_tags()
+        PngIccProfile('Image state', rebuild_profile(profile, tags)).validate_profile_tags()
     tags[b'view'] = _payload(b'view', bytes(28))
     if state in (b'rhoc', b'rpoc'):
         with pytest.raises(PngValidationError, match='chad'):
-            PngIccProfile('Missing adaptation', _rebuild(profile, tags)).validate_profile_tags()
+            PngIccProfile('Missing adaptation', rebuild_profile(profile, tags)).validate_profile_tags()
         tags[b'chad'] = _payload(b'sf32', pack('>9i', 65536, 0, 0, 0, 65536, 0, 0, 0, 65536))
-    PngIccProfile('Image state', _rebuild(profile, tags)).validate_profile_tags()
+    PngIccProfile('Image state', rebuild_profile(profile, tags)).validate_profile_tags()
 
 
 def test_reserved_colorimetric_image_state_is_rejected(v4_profile):
     profile = v4_profile
-    tags = _tags(profile)
+    tags = profile_tags(profile)
     tags[b'ciis'] = _payload(b'sig ', b'none')
     with pytest.raises(PngValidationError, match='reserved'):
-        PngIccProfile('Reserved state', _rebuild(profile, tags)).validate_profile_tags()
+        PngIccProfile('Reserved state', rebuild_profile(profile, tags)).validate_profile_tags()
 
 
 def test_display_white_and_abstract_space_requirements(icc_profile_bytes):
@@ -173,23 +173,23 @@ def test_display_white_and_abstract_space_requirements(icc_profile_bytes):
 
 def test_v4_display_media_white_is_the_pcs_illuminant(v4_profile):
     profile = v4_profile
-    tags = _tags(profile)
+    tags = profile_tags(profile)
     tags[b'wtpt'] = _payload(b'XYZ ', pack('>3i', 60000, 65536, 70000))
     with pytest.raises(PngValidationError, match='media white'):
-        PngIccProfile('Display white', _rebuild(profile, tags, profile_class=b'mntr')).validate_profile_tags()
+        PngIccProfile('Display white', rebuild_profile(profile, tags, profile_class=b'mntr')).validate_profile_tags()
 
 
 @pytest.mark.parametrize('state', [b'scoe', b'sape', b'fpce'])
 def test_declared_non_d50_adopted_white_requires_chromatic_adaptation(v4_profile, state):
     profile = v4_profile
-    tags = _tags(profile)
+    tags = profile_tags(profile)
     tags.pop(b'chad', None)
     tags[b'ciis'] = _payload(b'sig ', state)
     tags[b'view'] = _payload(b'view', pack('>6iI', 62290, 65536, 71372, 0, 0, 0, 2))
     with pytest.raises(PngValidationError, match='chad'):
-        PngIccProfile('Declared source white', _rebuild(profile, tags)).validate_profile_tags()
+        PngIccProfile('Declared source white', rebuild_profile(profile, tags)).validate_profile_tags()
     tags[b'view'] = _payload(b'view', pack('>6iI', 63190, 65536, 54061, 0, 0, 0, 1))
-    PngIccProfile('D50 source white', _rebuild(profile, tags)).validate_profile_tags()
+    PngIccProfile('D50 source white', rebuild_profile(profile, tags)).validate_profile_tags()
 
 
 @pytest.mark.parametrize(
@@ -205,9 +205,9 @@ def test_declared_non_d50_adopted_white_requires_chromatic_adaptation(v4_profile
 )
 def test_characterization_target_identifier_format(v4_profile, text, valid):
     profile = v4_profile
-    tags = _tags(profile)
+    tags = profile_tags(profile)
     tags[b'targ'] = _payload(b'text', text)
-    metadata = PngIccProfile('Characterization', _rebuild(profile, tags))
+    metadata = PngIccProfile('Characterization', rebuild_profile(profile, tags))
     if valid:
         metadata.validate_profile_tags()
     else:

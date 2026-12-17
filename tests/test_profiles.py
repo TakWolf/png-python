@@ -14,6 +14,7 @@ from png import (
     PngUnsupportedError,
     PngValidationError,
 )
+from tests.helpers.exif import tiff
 
 
 def _replace(data: bytes, offset: int, value: int, endian: str = '>') -> bytes:
@@ -28,19 +29,6 @@ def _icc(entries: list[tuple[bytes, int, int]], body: bytes, version: int = 4) -
     header[36:40] = b'acsp'
     data = bytes(header) + pack('>I', len(entries)) + b''.join(pack('>4sII', *entry) for entry in entries) + body
     return _replace(data, 0, len(data))
-
-
-def _tiff(
-    entries: list[tuple[int, int, int, bytes]], *, endian: str = '>', following: int = 0, tail: bytes = b''
-) -> bytes:
-    magic = b'MM\0*' if endian == '>' else b'II*\0'
-    return (
-        magic
-        + pack(endian + 'IH', 8, len(entries))
-        + b''.join(pack(endian + 'HHI', tag, kind, count) + value for tag, kind, count, value in entries)
-        + pack(endian + 'I', following)
-        + tail
-    )
 
 
 def test_official_icc_profiles_pass_and_embed_without_rewriting(official_profile: bytes, png_suite_dir: Path) -> None:
@@ -135,7 +123,7 @@ def test_icc_v2_does_not_inherit_v4_only_contiguity_constraints() -> None:
 @pytest.mark.parametrize('endian', ['>', '<'])
 def test_tiff_inline_and_external_fields_use_the_profile_byte_order(endian: str) -> None:
     inline = pack(endian + 'H', 6) + bytes(2)
-    data = _tiff(
+    data = tiff(
         [(0x0112, 3, 1, inline), (0x011A, 5, 1, pack(endian + 'I', 38))], endian=endian, tail=pack(endian + 'II', 72, 1)
     )
     metadata = PngExif(data)
@@ -164,7 +152,7 @@ def test_tiff_inline_and_external_fields_use_the_profile_byte_order(endian: str)
     ],
 )
 def test_invalid_tiff_directory_and_value_bounds_are_rejected(damage: str) -> None:
-    data = _tiff([(0x011A, 5, 1, pack('>I', 26))], tail=pack('>II', 72, 1))
+    data = tiff([(0x011A, 5, 1, pack('>I', 26))], tail=pack('>II', 72, 1))
     if damage == 'header':
         data = data[:4]
     elif damage == 'zero_ifd':
@@ -190,11 +178,11 @@ def test_invalid_tiff_directory_and_value_bounds_are_rejected(damage: str) -> No
     elif damage == 'external_count':
         data = _replace(data, 14, 0xFFFFFFFF)
     elif damage == 'sub_ifd':
-        data = _tiff([(0x8769, 4, 1, pack('>I', 0xFFFFFFFE))])
+        data = tiff([(0x8769, 4, 1, pack('>I', 0xFFFFFFFE))])
     elif damage == 'sub_ifd_type':
-        data = _tiff([(0x8825, 3, 1, pack('>I', 26))])
+        data = tiff([(0x8825, 3, 1, pack('>I', 26))])
     else:
-        data = _tiff([(0xA005, 4, 1, pack('>I', 8))])
+        data = tiff([(0xA005, 4, 1, pack('>I', 8))])
     metadata = PngExif(data)
     metadata.validate()  # Existing envelope-only inspection stays available.
     with pytest.raises(PngValidationError, match='Exif'):
@@ -203,18 +191,18 @@ def test_invalid_tiff_directory_and_value_bounds_are_rejected(damage: str) -> No
 
 @pytest.mark.parametrize('tags', [[0x0112, 0x0100], [0x0112, 0x0112]])
 def test_ifd_entries_must_be_sorted_and_unique(tags: list[int]) -> None:
-    data = _tiff([(tag, 3, 1, b'\0\x01\0\0') for tag in tags])
+    data = tiff([(tag, 3, 1, b'\0\x01\0\0') for tag in tags])
     with pytest.raises(PngValidationError, match='sorted'):
         PngExif(data).validate_profile_structure()
 
 
 def test_sub_ifd_sharing_and_opaque_maker_note_data() -> None:
-    data = _tiff(
+    data = tiff(
         [(0x8769, 4, 1, pack('>I', 38)), (0x8825, 4, 1, pack('>I', 38))],
         tail=pack('>HHHI4sI', 1, 0x0112, 3, 1, b'\0\x01\0\0', 0),
     )
     PngExif(data).validate_profile_structure()
-    private = _tiff([(0x927C, 7, 6, pack('>I', 26))], tail=b'\xff' * 6)
+    private = tiff([(0x927C, 7, 6, pack('>I', 26))], tail=b'\xff' * 6)
     PngExif(private).validate_profile_structure()  # Never interpret MakerNote contents as pointers.
 
 
@@ -222,7 +210,7 @@ def test_sub_ifd_sharing_and_opaque_maker_note_data() -> None:
 def test_null_optional_directory_pointer_is_not_dereferenced(tag: int) -> None:
     # Checking the pointer's extent does not assert whether that directory is
     # required by a particular Exif profile or tag combination.
-    PngExif(_tiff([(tag, 4, 1, bytes(4))])).validate_profile_structure()
+    PngExif(tiff([(tag, 4, 1, bytes(4))])).validate_profile_structure()
 
 
 def test_deep_tiff_ifd_chains_do_not_use_python_recursion() -> None:
@@ -241,15 +229,15 @@ def test_jpeg_thumbnail_extent_is_checked_without_decoding_jpeg(damage: str) -> 
         entries.append((0x0202, 4, 1, pack('>I', 0 if damage == 'zero_length' else 8)))
     if damage == 'odd':
         entries[0] = (0x0201, 4, 1, pack('>I', 39))
-    data = _tiff(entries, tail=b'\xff\xd8\xff\xd9')
+    data = tiff(entries, tail=b'\xff\xd8\xff\xd9')
     with pytest.raises(PngValidationError, match='Exif'):
         PngExif(data).validate_profile_structure()
-    valid = _tiff([(0x0201, 4, 1, pack('>I', 38)), (0x0202, 4, 1, pack('>I', 4))], tail=b'\xff\xd8\xff\xd9')
+    valid = tiff([(0x0201, 4, 1, pack('>I', 38)), (0x0202, 4, 1, pack('>I', 4))], tail=b'\xff\xd8\xff\xd9')
     PngExif(valid).validate_profile_structure()
 
 
 def test_unknown_tiff_field_type_is_preserved_but_structural_check_is_unsupported() -> None:
-    profile = _tiff([(0xC001, 0xFFFF, 1, bytes(4))])
+    profile = tiff([(0xC001, 0xFFFF, 1, bytes(4))])
     metadata = PngExif.from_chunk(PngExif(profile).to_chunk())
     assert metadata.profile == profile
     with pytest.raises(PngUnsupportedError, match='field type'):
@@ -266,10 +254,10 @@ def test_document_and_image_writers_reject_bad_profiles_without_writing_or_mutat
     metadata = (
         PngIccProfile('Truncated', truncated_icc_profile_bytes)
         if profile_kind == 'icc'
-        else PngExif(_tiff([(0x0112, 3, 1, b'\0\x01\0\0')], following=8))
+        else PngExif(tiff([(0x0112, 3, 1, b'\0\x01\0\0')], following=8))
     )
     if profile_kind == 'unsupported_exif':
-        metadata = PngExif(_tiff([(0xC001, 0xFFFF, 1, bytes(4))]))
+        metadata = PngExif(tiff([(0xC001, 0xFFFF, 1, bytes(4))]))
     error_type = PngUnsupportedError if profile_kind == 'unsupported_exif' else PngValidationError
     document = PngDocument.load(png_suite_dir.joinpath('basn2c08.png'))
     document.chunks.insert(1, metadata.to_chunk())
