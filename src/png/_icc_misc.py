@@ -7,6 +7,14 @@ from png._icc_text import ascii_terminated
 from png.error import PngUnsupportedError, PngValidationError
 
 ARRAY_WIDTHS = {b'uf32': 4, b'ui08': 1, b'ui16': 2, b'ui32': 4, b'ui64': 8}
+_FIXED_LENGTHS = {b'dtim': 20, b'sig ': 12, b'meas': 36, b'view': 36, b'cicp': 12}
+# The normative matching requirement explicitly names encodings 1..4.
+_STANDARD_PHOSPHOR_CHROMATICITIES = {
+    1: (640, 330, 300, 600, 150, 60),
+    2: (630, 340, 310, 595, 155, 70),
+    3: (640, 330, 290, 600, 150, 60),
+    4: (625, 340, 280, 605, 155, 70),
+}
 MISC_TYPES = frozenset(ARRAY_WIDTHS) | {b'data', b'dtim', b'sig ', b'meas', b'view', b'chrm', b'clro', b'cicp'}
 V4_TAG_TYPES = {
     b'chrm': (b'chrm',),
@@ -70,8 +78,7 @@ def validate_misc(data: bytes) -> None:
         if (size - 8) % ARRAY_WIDTHS[kind]:
             raise PngValidationError('ICC numeric array has an incomplete value')
         return
-    fixed = {b'dtim': 20, b'sig ': 12, b'meas': 36, b'view': 36, b'cicp': 12}
-    if size < 12 or (kind in fixed and size != fixed[kind]):
+    if size < 12 or (kind in _FIXED_LENGTHS and size != _FIXED_LENGTHS[kind]):
         raise PngValidationError('ICC optional tag has an invalid size')
     if kind == b'data':
         (flag,) = unpack_from('>I', data, 8)
@@ -106,17 +113,11 @@ def validate_misc(data: bytes) -> None:
         count, encoding = unpack_from('>HH', data, 8)
         if size != 12 + 8 * count:
             raise PngValidationError('ICC chromaticity channel count disagrees with its size')
-        # The normative matching requirement explicitly names encodings 1..4.
-        standard = {
-            1: (640, 330, 300, 600, 150, 60),
-            2: (630, 340, 310, 595, 155, 70),
-            3: (640, 330, 290, 600, 150, 60),
-            4: (625, 340, 280, 605, 155, 70),
-        }
-        if encoding in standard:
+        if encoding in _STANDARD_PHOSPHOR_CHROMATICITIES:
             if (
                 count != 3
-                or tuple((v * 1000 + 32768) // 65536 for v in unpack_from('>6I', data, 12)) != standard[encoding]
+                or tuple((v * 1000 + 32768) // 65536 for v in unpack_from('>6I', data, 12))
+                != _STANDARD_PHOSPHOR_CHROMATICITIES[encoding]
             ):
                 raise PngValidationError('ICC standard phosphor chromaticities disagree with its encoding')
 

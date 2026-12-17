@@ -4,6 +4,12 @@ Counts of None are variable. Namespaces are IFD roles, not global TIFF tags.
 Unknown/private entries retain their declared storage types.
 """
 
+from struct import unpack_from
+
+from png._exif_binary import validate_binary
+from png._exif_values import validate_values
+from png.error import PngValidationError
+
 IMAGE_FIELDS = {
     0x0100: ((3, 4), (1,)),
     0x0101: ((3, 4), (1,)),
@@ -167,13 +173,33 @@ INTEROP_FIELDS = {
     0x0001: ((2,), None),
 }
 
+_FIELDS_BY_ROLE = {'image': IMAGE_FIELDS, 'exif': EXIF_FIELDS, 'gps': GPS_FIELDS, 'interop': INTEROP_FIELDS}
+_IMAGE_SHORT_VALUES = {
+    0x0103: (1, 6),
+    0x0106: (2, 6),
+    0x0112: tuple(range(1, 9)),
+    0x0115: (3,),
+    0x011C: (1, 2),
+    0x0128: (2, 3),
+    0x0213: (1, 2),
+}
+_GPS_ASCII_VALUES = {
+    1: b'NS',
+    3: b'EW',
+    9: b'AV',
+    10: b'23',
+    12: b'KMN',
+    14: b'TM',
+    16: b'TM',
+    19: b'NS',
+    21: b'EW',
+    23: b'TM',
+    25: b'KMN',
+}
+
 
 def validate_fields(profile: bytes, endian: str, role: str, fields: dict[int, tuple[int, int, int]]) -> None:
-    from struct import unpack_from
-
-    from png.error import PngValidationError
-
-    rules = {'image': IMAGE_FIELDS, 'exif': EXIF_FIELDS, 'gps': GPS_FIELDS, 'interop': INTEROP_FIELDS}[role]
+    rules = _FIELDS_BY_ROLE[role]
     version = b''
     if role == 'exif' and 0x9000 in fields:
         _, _, start = fields[0x9000]
@@ -188,16 +214,7 @@ def validate_fields(profile: bytes, endian: str, role: str, fields: dict[int, tu
         if kind not in kinds or (counts is not None and count not in counts):
             raise PngValidationError(f'Exif {role} field {tag:#06x} has an invalid type or count')
     if role == 'image':
-        short_values = {
-            0x0103: (1, 6),
-            0x0106: (2, 6),
-            0x0112: tuple(range(1, 9)),
-            0x0115: (3,),
-            0x011C: (1, 2),
-            0x0128: (2, 3),
-            0x0213: (1, 2),
-        }
-        for tag, allowed in short_values.items():
+        for tag, allowed in _IMAGE_SHORT_VALUES.items():
             if tag in fields and unpack_from(endian + 'H', profile, fields[tag][2])[0] not in allowed:
                 raise PngValidationError(f'Exif {role} field {tag:#06x} has a reserved value')
         if 0x0102 in fields and unpack_from(endian + '3H', profile, fields[0x0102][2]) != (8, 8, 8):
@@ -205,27 +222,12 @@ def validate_fields(profile: bytes, endian: str, role: str, fields: dict[int, tu
         if 0x0212 in fields and unpack_from(endian + '2H', profile, fields[0x0212][2]) not in ((2, 1), (2, 2)):
             raise PngValidationError('Exif YCbCrSubSampling uses a reserved value')
     if role == 'gps':
-        ascii_values = {
-            1: b'NS',
-            3: b'EW',
-            9: b'AV',
-            10: b'23',
-            12: b'KMN',
-            14: b'TM',
-            16: b'TM',
-            19: b'NS',
-            21: b'EW',
-            23: b'TM',
-            25: b'KMN',
-        }
-        for tag, allowed in ascii_values.items():
+        for tag, allowed in _GPS_ASCII_VALUES.items():
             if tag in fields and profile[fields[tag][2]] not in allowed:
                 raise PngValidationError(f'Exif GPS field {tag:#06x} has a reserved reference value')
         if 30 in fields and unpack_from(endian + 'H', profile, fields[30][2])[0] not in (0, 1):
             raise PngValidationError('Exif GPSDifferential must be zero or one')
     if role == 'exif':
-        from png._exif_binary import validate_binary
-
         for tag in (0x8828, 0xA20C, 0xA302, 0xA40B, 0xA462, 0x9286):
             if tag in fields:
                 _, size, start = fields[tag]
@@ -249,6 +251,4 @@ def validate_fields(profile: bytes, endian: str, role: str, fields: dict[int, tu
         raise PngValidationError('Exif IFD requires a four-digit ExifVersion')
     if role == 'gps' and any(tag in GPS_FIELDS and tag != 0 for tag in fields) and 0 not in fields:
         raise PngValidationError('Exif GPS fields require GPSVersionID')
-    from png._exif_values import validate_values
-
     validate_values(profile, endian, role, fields)

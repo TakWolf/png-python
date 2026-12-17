@@ -22,6 +22,7 @@ EXIF_SHORT_VALUES = {
     0xA40A: (0, 1, 2),
     0xA40C: (0, 1, 2, 3),
 }
+_DATE_TAGS_BY_ROLE = {'image': (0x0132,), 'exif': (0x9003, 0x9004), 'gps': (0x001D,)}
 
 
 def validate_values(profile: bytes, endian: str, role: str, fields: dict[int, tuple[int, int, int]]) -> None:
@@ -44,7 +45,7 @@ def validate_values(profile: bytes, endian: str, role: str, fields: dict[int, tu
     if role == 'gps' and 5 in fields and profile[fields[5][2]] > 3:
         raise PngValidationError('Exif GPSAltitudeRef uses a reserved value')
 
-    dates = {'image': (0x0132,), 'exif': (0x9003, 0x9004), 'gps': (0x001D,)}.get(role, ())
+    dates = _DATE_TAGS_BY_ROLE.get(role, ())
     for tag in dates:
         if tag not in fields:
             continue
